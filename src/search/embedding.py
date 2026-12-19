@@ -12,8 +12,8 @@ from src.search.config import SearchConfig
 #
 # The default ``HashingEmbedder`` is pure stdlib: deterministic, dependency-free
 # and fully offline. The optional ``SentenceTransformersEmbedder`` upgrades
-# semantic quality when sentence-transformers is installed (model weights are
-# downloaded once from HuggingFace, then everything runs offline). Both embedders
+# semantic quality when sentence-transformers and model weights are installed
+# separately. Both embedders
 # return L2-normalized vectors so cosine similarity works across backends.
 
 
@@ -140,8 +140,7 @@ def _l2_normalize(vector: list[float]) -> list[float]:
 class SentenceTransformersEmbedder(Embedder):
     """Optional sentence-transformers embedder (best semantic quality).
 
-    The library and model weights are loaded lazily; the model is downloaded
-    from HuggingFace on first use and cached, after which everything is offline.
+    The library and model weights are loaded lazily from local storage only.
     Falls back to ``fallback_model`` when the primary model fails to load.
     """
 
@@ -168,10 +167,12 @@ class SentenceTransformersEmbedder(Embedder):
 
     def _load(self, model_name: str, device: str, sentence_transformer_cls) -> object:
         try:
-            return sentence_transformer_cls(model_name, device=device)
+            return sentence_transformer_cls(model_name, device=device, local_files_only=True,
+                                            trust_remote_code=False)
         except Exception:
             if self._fallback_model and self._fallback_model != model_name:
-                return sentence_transformer_cls(self._fallback_model, device=device)
+                return sentence_transformer_cls(self._fallback_model, device=device, local_files_only=True,
+                                                trust_remote_code=False)
             raise
 
     @property
@@ -195,21 +196,145 @@ class SentenceTransformersEmbedder(Embedder):
         return [[float(value) for value in vector] for vector in vectors]
 
 
-def get_embedder(config: SearchConfig) -> Embedder:
-    """Factory: "hash" always works; "sentence" requires the optional package.
+_FASTEMBED_MODEL_ALIASES: dict[str, str] = {
+    "all-minilm-l6-v2": "sentence-transformers/all-MiniLM-L6-v2",
+    "bge-small-en-v1.5": "BAAI/bge-small-en-v1.5",
+}
 
-    In "auto" mode sentence-transformers is used when importable and the model
-    loads, otherwise the deterministic hashing embedder is used.
+
+def _resolve_fastembed_model(model_name: Optional[str]) -> str:
+    raw = (model_name or "").strip()
+    if not raw:
+        return "BAAI/bge-small-en-v1.5"
+    return _FASTEMBED_MODEL_ALIASES.get(raw.lower(), raw)
+
+
+class FastEmbedder(Embedder):
+    """Lightweight ONNX CPU embedder backed by ``fastembed`` (no PyTorch).
+
+    When ``local_files_only=True`` (used by ``auto`` mode), only already-cached
+    weights are loaded so offline environments and test suites never stall on
+    unexpected network downloads.
+    """
+
+    def __init__(
+        self,
+        model_name: str = "BAAI/bge-small-en-v1.5",
+        *,
+        fallback_model: Optional[str] = "BAAI/bge-small-en-v1.5",
+        local_files_only: bool = False,
+        threads: Optional[int] = None,
+    ):
+        try:
+            from fastembed import TextEmbedding  # type: ignore
+        except Exception as exc:  # pragma: no cover - optional dependency
+            raise EmbeddingUnavailableError(
+                "fastembed is not installed. Install fastembed or use the "
+                "default deterministic hash embedder."
+            ) from exc
+
+        primary = _resolve_fastembed_model(model_name)
+        fallback = _resolve_fastembed_model(fallback_model) if fallback_model else None
+        self._model_name = primary
+        self._fallback_model = fallback
+        self._model = self._load(
+            primary,
+            fallback,
+            TextEmbedding,
+            local_files_only=local_files_only,
+            threads=threads,
+        )
+        self._dimension: Optional[int] = None
+
+    def _load(
+        self,
+        primary: str,
+        fallback: Optional[str],
+        text_embedding_cls: Any,
+        *,
+        local_files_only: bool,
+        threads: Optional[int],
+    ) -> Any:
+        kwargs: dict[str, Any] = {}
+        if local_files_only:
+            kwargs["local_files_only"] = True
+        if threads is not None:
+            kwargs["threads"] = int(threads)
+        try:
+            return text_embedding_cls(model_name=primary, **kwargs)
+        except Exception as primary_exc:
+            if fallback and fallback != primary:
+                try:
+                    self._model_name = fallback
+                    return text_embedding_cls(model_name=fallback, **kwargs)
+                except Exception as fallback_exc:
+                    raise EmbeddingUnavailableError(
+                        f"fastembed failed to load '{primary}' or fallback '{fallback}': {fallback_exc}"
+                    ) from fallback_exc
+            raise EmbeddingUnavailableError(
+                f"fastembed failed to load '{primary}': {primary_exc}"
+            ) from primary_exc
+
+    @property
+    def name(self) -> str:
+        return f"fastembed:{self._model_name}"
+
+    @property
+    def dimension(self) -> int:
+        if self._dimension is None:
+            size = getattr(self._model, "embedding_size", None)
+            if isinstance(size, int) and size > 0:
+                self._dimension = size
+            else:
+                sample = self.embed(["dimension probe"])
+                self._dimension = len(sample[0]) if sample else 384
+        return self._dimension
+
+    def embed(self, texts: Sequence[str], batch_size: int = 32) -> list[list[float]]:
+        if not texts:
+            return []
+        raw_vectors = self._model.embed(
+            [str(text or "") for text in texts],
+            batch_size=max(1, int(batch_size)),
+        )
+        vectors = [
+            _l2_normalize([float(value) for value in vector])
+            for vector in raw_vectors
+        ]
+        if vectors and self._dimension is None:
+            self._dimension = len(vectors[0])
+        return vectors
+
+
+def get_embedder(config: SearchConfig) -> Embedder:
+    """Factory: "hash" always works; "fastembed"/"sentence" use ONNX or torch.
+
+    In "auto" mode: tries FastEmbedder using local cache first, then
+    sentence-transformers if importable, and falls back to the deterministic
+    hashing embedder when neither is available offline.
     """
     mode = (config.embedder or "auto").strip().lower()
     if mode == "hash":
         return HashingEmbedder(dimensions=config.hash_dimensions)
+    if mode == "fastembed":
+        return FastEmbedder(
+            config.embedding_model,
+            fallback_model=config.embedding_model_fallback,
+        )
     if mode == "sentence":
         return SentenceTransformersEmbedder(
             config.embedding_model,
             device=config.embedding_device,
             fallback_model=config.embedding_model_fallback,
         )
+    try:
+        return FastEmbedder(
+            config.embedding_model,
+            fallback_model=config.embedding_model_fallback,
+            local_files_only=True,
+        )
+    except EmbeddingUnavailableError:
+        pass
     try:
         return SentenceTransformersEmbedder(
             config.embedding_model,

@@ -1,0 +1,13 @@
+# Optional, explicit tasks only; ordinary default crawling is unchanged.
+services:
+  crawler:
+    image: lead-crawler-agent-browser
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.agent-browser
+    environment:
+      AGENT_BROWSER_ENABLED: "1"
+      ANONYMIZED_TELEMETRY: "false"
+      BROWSER_USE_VERSION_CHECK: "false"
+      BROWSER_USE_SETUP_LOGGING: "false"
+      DO_NOT_TRACK: "1"

@@ -101,7 +101,13 @@ def audit_site(
         if html:
             from src.seo.parser import extract_evidence
 
-            evidence = extract_evidence(html, url, is_homepage=is_homepage)
+            page_label = getattr(page, "label", None)
+            evidence = extract_evidence(
+                html,
+                url,
+                is_homepage=is_homepage,
+                page_label=str(page_label) if page_label is not None else None,
+            )
             audit = audit_page(evidence, is_homepage=is_homepage)
             if is_homepage:
                 home_robots_reference = evidence.robots_txt_reference
@@ -160,18 +166,22 @@ def audit_site(
             sitemap_detected=sitemap_detected,
             severity_summary=(),
             pages=(),
+            well_known_probed=probe is not None,
         )
 
     site_issues = _site_issues(
         page_audits,
+        html_page_count=len(html_pages),
         pages_with_duplicate_titles=pages_with_duplicate_titles,
         pages_with_duplicate_descriptions=pages_with_duplicate_descriptions,
         robots_txt_detected=robots_txt_detected,
         sitemap_detected=sitemap_detected,
+        probed_well_known=probe is not None,
     )
 
-    if page_audits:
-        base_score = round(sum(a.score for a in page_audits) / len(page_audits))
+    scored_pages = html_pages or page_audits
+    if scored_pages:
+        base_score = round(sum(a.score for a in scored_pages) / len(scored_pages))
     else:
         base_score = 100
     site_score = base_score - sum(SEVERITY_PENALTY[issue.severity] for issue in site_issues)
@@ -201,6 +211,7 @@ def audit_site(
         sitemap_detected=sitemap_detected,
         severity_summary=tuple(ordered_issues),
         pages=tuple(page_audits),
+        well_known_probed=probe is not None,
     )
 
 
@@ -227,10 +238,12 @@ def _duplicate_pages(
 def _site_issues(
     page_audits: list[PageSeoAudit],
     *,
+    html_page_count: int,
     pages_with_duplicate_titles: int,
     pages_with_duplicate_descriptions: int,
     robots_txt_detected: bool,
     sitemap_detected: bool,
+    probed_well_known: bool,
 ) -> list[SeoIssue]:
     issues: list[SeoIssue] = []
 
@@ -255,35 +268,36 @@ def _site_issues(
         )
 
     page_types = {audit.page_type for audit in page_audits if audit.page_type}
-    if "contact" not in page_types:
-        issues.append(
-            _issue(
-                Severity.MODERATE,
-                "no_contact_page",
-                "No contact page found in the crawl",
-                "Make sure the contact details page is linked from the navigation.",
+    if html_page_count >= 2:
+        if "contact" not in page_types:
+            issues.append(
+                _issue(
+                    Severity.MODERATE,
+                    "no_contact_page",
+                    "No contact page found in the crawl",
+                    "Make sure the contact details page is linked from the navigation.",
+                )
             )
-        )
-    if "about" not in page_types:
-        issues.append(
-            _issue(
-                Severity.MINOR,
-                "no_about_page",
-                "No about page found in the crawl",
-                "Add an about page describing the business.",
+        if "about" not in page_types:
+            issues.append(
+                _issue(
+                    Severity.MINOR,
+                    "no_about_page",
+                    "No about page found in the crawl",
+                    "Add an about page describing the business.",
+                )
             )
-        )
-    if "services" not in page_types:
-        issues.append(
-            _issue(
-                Severity.MINOR,
-                "no_services_page",
-                "No services page found in the crawl",
-                "Add a services page listing what the business offers.",
+        if "services" not in page_types:
+            issues.append(
+                _issue(
+                    Severity.MINOR,
+                    "no_services_page",
+                    "No services page found in the crawl",
+                    "Add a services page listing what the business offers.",
+                )
             )
-        )
 
-    if not sitemap_detected:
+    if probed_well_known and not sitemap_detected:
         issues.append(
             _issue(
                 Severity.MINOR,
@@ -293,7 +307,7 @@ def _site_issues(
             )
         )
 
-    if not robots_txt_detected:
+    if probed_well_known and not robots_txt_detected:
         issues.append(
             _issue(
                 Severity.MINOR,

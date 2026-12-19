@@ -22,6 +22,7 @@ def replace_opportunities(
     connection: sqlite3.Connection,
     lead_id: int,
     report: OpportunityReport,
+    *, commit: bool = True,
 ) -> int:
     """Deterministically store one row per detected opportunity.
 
@@ -58,7 +59,8 @@ def replace_opportunities(
         )
         inserted += 1
 
-    connection.commit()
+    if commit:
+        connection.commit()
     return inserted
 
 

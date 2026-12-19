@@ -6,7 +6,7 @@ __pycache__/
 venv/
 
 # Apify CLI local run storage (emulated dataset/KV).
-storage/
+/storage/
 
 .env
 
@@ -23,3 +23,22 @@ logs/
 # The fingerprint catalog ships with the code (don't hide it under data/).
 !src/fingerprinting/data/
 
+# Next.js SaaS frontend build/test artifacts
+web/node_modules/
+web/.next/
+web/playwright-report/
+web/test-results/
+web/.env*.local
+
+
+/.selfhost/
+*.tsbuildinfo
+.env.*
+!.env.example
+!.env.saas.example
+*.pem
+*.key
+*.dump
+*.sqlite-*
+*.db-wal
+*.db-shm

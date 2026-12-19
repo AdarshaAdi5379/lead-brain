@@ -1,0 +1,7 @@
+Optional Crawl4AI integration: Crawl4AI 0.9.6
+
+This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai).
+
+The upstream license is retained in docs/licenses/Crawl4AI-0.9.6-LICENSE.txt
+and in the optional image at /opt/Crawl4AI-LICENSE.txt.
+Lead-Brain supplies its own adapter; upstream Crawl4AI source is not modified.

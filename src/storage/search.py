@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from typing import Any, Optional
+
+_FTS_TABLE = "lead_embeddings_fts"
+_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
 
 # Persistence primitives for the local semantic search index (lead_embeddings).
 #
@@ -36,6 +40,7 @@ def upsert_embedding(
     document_text: str,
     metadata: dict[str, Any],
     embedding: list[float],
+    commit: bool = True,
 ) -> None:
     """Insert or replace one embedding row (delete-then-insert semantics).
 
@@ -71,7 +76,9 @@ def upsert_embedding(
             len(embedding),
         ),
     )
-    connection.commit()
+    _sync_fts_row(connection, int(lead_id), document_text)
+    if commit:
+        connection.commit()
 
 
 def get_embedding_row(
@@ -86,11 +93,33 @@ def get_embedding_row(
     return _decode_embedding_row(row)
 
 
+def get_embedding_rows(
+    connection: sqlite3.Connection, lead_ids: list[int]
+) -> dict[int, dict[str, Any]]:
+    """Decoded embedding rows keyed by ``lead_id`` for a batch of leads."""
+    clean_ids = [int(i) for i in lead_ids]
+    if not clean_ids:
+        return {}
+    result: dict[int, dict[str, Any]] = {}
+    for start in range(0, len(clean_ids), 500):
+        chunk = clean_ids[start : start + 500]
+        placeholders = ",".join("?" * len(chunk))
+        rows = connection.execute(
+            f"SELECT * FROM lead_embeddings WHERE lead_id IN ({placeholders})",
+            chunk,
+        ).fetchall()
+        for row in rows:
+            decoded = _decode_embedding_row(row)
+            result[int(decoded["lead_id"])] = decoded
+    return result
+
+
 def delete_embedding(connection: sqlite3.Connection, lead_id: int) -> bool:
     """Remove one lead from the index. Returns True when a row was deleted."""
     cursor = connection.execute(
         "DELETE FROM lead_embeddings WHERE lead_id = ?", (int(lead_id),)
     )
+    _delete_fts_row(connection, int(lead_id))
     connection.commit()
     return cursor.rowcount > 0
 
@@ -98,8 +127,120 @@ def delete_embedding(connection: sqlite3.Connection, lead_id: int) -> bool:
 def clear_embeddings(connection: sqlite3.Connection) -> int:
     """Remove every embedding row (full rebuild path). Returns row count."""
     cursor = connection.execute("DELETE FROM lead_embeddings")
+    _clear_fts_rows(connection)
     connection.commit()
     return cursor.rowcount
+
+
+def ensure_fts_table(connection: sqlite3.Connection) -> bool:
+    """Create and backfill the FTS5 index over ``lead_embeddings`` when supported."""
+    try:
+        connection.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS {_FTS_TABLE} "
+            "USING fts5(document_text, tokenize='unicode61')"
+        )
+        connection.execute(
+            f"""
+            INSERT INTO {_FTS_TABLE}(rowid, document_text)
+            SELECT lead_id, document_text
+            FROM lead_embeddings
+            WHERE lead_id NOT IN (SELECT rowid FROM {_FTS_TABLE})
+            """
+        )
+        return True
+    except sqlite3.OperationalError:
+        return False
+
+
+def _sync_fts_row(
+    connection: sqlite3.Connection, lead_id: int, document_text: str
+) -> None:
+    try:
+        connection.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS {_FTS_TABLE} "
+            "USING fts5(document_text, tokenize='unicode61')"
+        )
+        connection.execute(
+            f"DELETE FROM {_FTS_TABLE} WHERE rowid = ?", (int(lead_id),)
+        )
+        connection.execute(
+            f"INSERT INTO {_FTS_TABLE}(rowid, document_text) VALUES (?, ?)",
+            (int(lead_id), document_text),
+        )
+    except sqlite3.OperationalError:
+        return
+
+
+def _delete_fts_row(connection: sqlite3.Connection, lead_id: int) -> None:
+    try:
+        connection.execute(
+            f"DELETE FROM {_FTS_TABLE} WHERE rowid = ?", (int(lead_id),)
+        )
+    except sqlite3.OperationalError:
+        return
+
+
+def _clear_fts_rows(connection: sqlite3.Connection) -> None:
+    try:
+        connection.execute(f"DELETE FROM {_FTS_TABLE}")
+    except sqlite3.OperationalError:
+        return
+
+
+def _build_fts_match_query(query_tokens: list[str]) -> str:
+    terms: list[str] = []
+    seen: set[str] = set()
+    for token in query_tokens:
+        for part in _FTS_TOKEN_RE.findall(str(token or "").lower()):
+            if part and part not in seen:
+                seen.add(part)
+                terms.append(f'"{part}"')
+    return " OR ".join(terms)
+
+
+def search_fts(
+    connection: sqlite3.Connection,
+    query_tokens: list[str],
+    *,
+    limit: int = 500,
+) -> Optional[list[dict[str, Any]]]:
+    """Query FTS5 BM25 over indexed lead documents.
+
+    Returns a list of ``{lead_id, bm25_score, document_text, metadata}`` dicts
+    ordered best-first, or ``None`` if FTS5 is unavailable or cannot parse the
+    query (allowing the caller to fall back to in-Python token scoring).
+    """
+    match_expr = _build_fts_match_query(query_tokens)
+    if not match_expr:
+        return []
+    if not ensure_fts_table(connection):
+        return None
+    try:
+        rows = connection.execute(
+            f"""
+            SELECT f.rowid AS lead_id,
+                   bm25({_FTS_TABLE}) AS raw_bm25,
+                   f.document_text AS document_text,
+                   le.metadata_json AS metadata_json
+            FROM {_FTS_TABLE} f
+            JOIN lead_embeddings le ON le.lead_id = f.rowid
+            WHERE {_FTS_TABLE} MATCH ?
+            ORDER BY raw_bm25
+            LIMIT ?
+            """,
+            (match_expr, max(1, int(limit))),
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return None
+    return [
+        {
+            "lead_id": int(row["lead_id"]),
+            "bm25_score": max(1e-9, -float(row["raw_bm25"] or 0.0)),
+            "document_text": row["document_text"] or "",
+            "metadata": _decode_json(row["metadata_json"], {}),
+        }
+        for row in rows
+    ]
 
 
 def count_embeddings(connection: sqlite3.Connection) -> int:
@@ -156,6 +297,7 @@ def leads_intelligence(
     connection: sqlite3.Connection,
     run_id: Optional[int] = None,
     lead_ids: Optional[list[int]] = None,
+    workspace_id: Optional[str] = None,
 ) -> dict[int, dict[str, Any]]:
     """Bulk per-lead intelligence in a few table scans (fast at 10k+ leads).
 
@@ -164,11 +306,14 @@ def leads_intelligence(
     The decoded ``lead`` dict includes ``service_areas`` (list) alongside the
     raw ``service_areas_json`` column.
     """
-    if lead_ids:
-        placeholders = ",".join("?" * len(lead_ids))
+    if lead_ids is not None:
+        clean_ids = [int(i) for i in lead_ids]
+        if not clean_ids:
+            return {}
+        placeholders = ",".join("?" * len(clean_ids))
         lead_rows = connection.execute(
             f"SELECT * FROM leads WHERE id IN ({placeholders}) ORDER BY id",
-            [int(i) for i in lead_ids],
+            clean_ids,
         ).fetchall()
     elif run_id is not None:
         lead_rows = connection.execute(
@@ -177,7 +322,8 @@ def leads_intelligence(
     else:
         lead_rows = connection.execute("SELECT * FROM leads ORDER BY id").fetchall()
 
-    leads: list[dict[str, Any]] = [dict(row) for row in lead_rows]
+    leads = [dict(row) for row in lead_rows
+             if workspace_id is None or row["workspace_id"] == workspace_id]
     if not leads:
         return {}
 
@@ -213,10 +359,21 @@ def leads_intelligence(
     ).fetchall():
         record = dict(row)
         record["evidence"] = _decode_json(record.get("evidence_json"), [])
+        record["claim_type"] = "inferred_opportunity"
         record["recommended_services"] = _decode_json(
             record.get("recommended_services_json"), []
         )
         opportunities.setdefault(int(record["lead_id"]), []).append(record)
+
+    observations: dict[int, list[dict[str, Any]]] = {}
+    for row in connection.execute(
+        f"SELECT * FROM intelligence_observations WHERE lead_id IN ({_in_clause()}) ORDER BY id",
+        [int(lead["id"]) for lead in leads],
+    ).fetchall():
+        record = dict(row)
+        observations.setdefault(int(record["lead_id"]), []).append(record)
+
+    from src.storage.evidence import observed_changes, project_evidence
 
     intelligence: dict[int, dict[str, Any]] = {}
     for lead in leads:
@@ -225,7 +382,7 @@ def leads_intelligence(
             str(area) for area in _decode_json(lead.get("service_areas_json"), [])
         ]
         intelligence[lead_id] = {
-            "lead": lead,
+            **project_evidence(lead, observations.get(lead_id, [])),
             "detections": detections.get(lead_id, []),
             "seo": _decode_audit_row(seo_rows.get(lead_id)) if lead_id in seo_rows else None,
             "visual": (
@@ -237,6 +394,8 @@ def leads_intelligence(
                 _decode_score_row(score_rows.get(lead_id)) if lead_id in score_rows else None
             ),
             "opportunities": opportunities.get(lead_id, []),
+            "observations": observations.get(lead_id, []),
+            "observed_changes": observed_changes(observations.get(lead_id, [])),
         }
     return intelligence
 

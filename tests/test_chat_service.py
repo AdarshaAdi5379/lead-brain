@@ -37,6 +37,8 @@ class ChatServiceTests(unittest.TestCase):
         return ChatService(self.db.path, config=chat_config(**overrides))
 
     def set_rag(self, service: ChatService, answer) -> None:
+        from dataclasses import replace
+        service._generator.config = replace(service._generator.config, llm_backend="ollama")
         service._generator.backend = FakeLLMBackend(answer)
 
     def test_no_data_for_empty_query(self) -> None:
@@ -55,6 +57,15 @@ class ChatServiceTests(unittest.TestCase):
         self.assertEqual(response.retrieved_lead_ids, [self.pizzeria])
         self.assertTrue(response.grounded)
         self.assertIn("Joe's Pizzeria", response.answer)
+
+    def test_exact_lead_count_uses_database_not_retrieval_limit(self) -> None:
+        for i in range(15):
+            self.db.add_lead(name=f"Count Fixture {i}", website=f"https://count-{i}.example.com")
+        service = self.service(top_k=2)
+        self.set_rag(service, "There are 999 leads.")
+        response = service.ask("How many leads?")
+        self.assertIn("18 leads", response.answer)
+        self.assertEqual(service._generator.backend.calls, [])
 
     def test_rank_orders_by_lead_score(self) -> None:
         response = self.service().ask("show me the top leads")

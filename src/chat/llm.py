@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 from src.chat.config import ChatConfig
 from src.chat.safety import redact
+from src.llm.trusted_transport import open_inference, read_inference_response
 
 logger = logging.getLogger("lead.chat.llm")
 
@@ -68,7 +69,7 @@ class _HttpBackend(LLMBackend):
         if self._available is not None and now - self._checked_at < _AVAILABILITY_TTL_S:
             return self._available
         url = self._probe_endpoint()
-        self._available = bool(url and _http_get(url, timeout=_PROBE_TIMEOUT_S))
+        self._available = bool(url and _http_get(url, timeout=_PROBE_TIMEOUT_S, headers=self._headers()))
         self._checked_at = now
         return self._available
 
@@ -143,6 +144,7 @@ class OpenAICompatibleBackend(_HttpBackend):
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": 0.0,
+            "max_tokens": 1024,
         }
 
     def _extract_text(self, data: Any) -> Optional[str]:
@@ -189,28 +191,13 @@ def get_backend(config: ChatConfig) -> LLMBackend:
             timeout_s=config.llm_timeout_s,
         )
 
-    ollama = OllamaBackend(
-        base_url=config.ollama_base_url,
-        model=config.ollama_model,
-        timeout_s=config.llm_timeout_s,
-    )
-    if ollama.available():
-        return ollama
-    compatible = OpenAICompatibleBackend(
-        base_url=config.openai_compatible_base_url,
-        model=config.openai_compatible_model,
-        api_key=config.openai_compatible_api_key,
-        timeout_s=config.llm_timeout_s,
-    )
-    if compatible.available():
-        return compatible
     return NoLLMBackend()
 
 
-def _http_get(url: str, *, timeout: float) -> bool:
+def _http_get(url: str, *, timeout: float, headers=None) -> bool:
     try:
-        request = urllib.request.Request(url, method="GET")
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        request = urllib.request.Request(url, method="GET", headers=headers or {})
+        with open_inference(request, timeout=timeout) as response:
             return response.status == 200
     except Exception:
         return False
@@ -229,9 +216,9 @@ def _http_post_json(
         headers=headers,
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read().decode("utf-8", errors="replace")
+        with open_inference(request, timeout=timeout) as response:
+            raw = read_inference_response(response).decode("utf-8", errors="replace")
             return json.loads(raw)
     except urllib.error.HTTPError as exc:
-        body = exc.read().decode("utf-8", errors="replace") if hasattr(exc, "read") else str(exc)
-        raise RuntimeError(f"HTTP {getattr(exc, 'code', 0) or 0}: {redact(body[:500])}") from exc
+        exc.close()
+        raise RuntimeError(f"HTTP {getattr(exc, 'code', 0) or 0}") from exc

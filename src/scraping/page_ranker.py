@@ -34,10 +34,26 @@ PRIORITY_KEYWORDS: dict[str, int] = {
     "reviews": 3,
     "pricing": 5,
     "price": 4,
-    "faq": 2,
     "contact": 5,
     "contact-us": 5,
     "get-in-touch": 5,
+    "reach-us": 4,
+    "request-service": 4,
+    "request-callback": 4,
+    "free-estimate": 4,
+    "estimate": 4,
+    "quote": 4,
+    "location": 5,
+    "locations": 5,
+    "branch": 4,
+    "branches": 4,
+    "office": 4,
+    "offices": 4,
+    "book": 4,
+    "booking": 4,
+    "appointments": 4,
+    "appointment": 4,
+    "schedule": 3,
     "support": 3,
     "careers": 2,
 }
@@ -107,6 +123,10 @@ ANCHOR_HINT_WORDS: tuple[str, ...] = (
     "customers",
     "case studies",
     "case-study",
+    "location",
+    "locations",
+    "book",
+    "booking",
 )
 
 
@@ -211,6 +231,49 @@ def select_pages(links: list[Link], *, max_pages: int) -> PageSelection:
             candidates.append(link)
 
     ordered = rank_pages(candidates)
+    return PageSelection(selected=ordered[:max_pages], skipped=skipped)
+
+
+_CATEGORY_HINTS: dict[str, tuple[str, ...]] = {
+    "contact": ("contact", "contact-us", "get-in-touch", "reach", "reach-us", "request-service", "request-callback", "estimate", "quote", "support"),
+    "about": ("about", "about-us", "who-we-are", "company", "team"),
+    "services": ("services", "service", "what-we-do", "solutions", "capabilities", "offerings", "products", "pricing"),
+    "locations": ("location", "locations", "branch", "branches", "office", "offices", "hours", "directions"),
+    "booking": ("book", "booking", "appointment", "appointments", "schedule"),
+}
+
+
+def select_pages_adaptive(
+    links: list[Link],
+    *,
+    max_pages: int,
+    missing_categories: tuple[str, ...] = (),
+) -> PageSelection:
+    """Rank internal links while prioritizing categories needed for missing evidence."""
+    if max_pages <= 0:
+        return PageSelection(selected=[], skipped=list(links))
+
+    boost_tokens: set[str] = set()
+    for category in missing_categories:
+        boost_tokens.update(_CATEGORY_HINTS.get(category.lower(), (category.lower(),)))
+
+    skipped: list[Link] = []
+    scored: list[tuple[Link, int, int]] = []
+    for link in links:
+        base = score_link(link)
+        if base < 0:
+            skipped.append(link)
+            continue
+        bonus = 0
+        if boost_tokens:
+            path_tokens = set(t for t in _slugify(urlparse(link.url).path).split("-") if t)
+            anchor_tokens = set(t for t in _slugify(link.text or "").split("-") if t)
+            if (path_tokens | anchor_tokens) & boost_tokens:
+                bonus = 6
+        scored.append((link, base + bonus, len(link.url)))
+
+    scored.sort(key=lambda item: (-item[1], item[2]))
+    ordered = [link for link, _, _ in scored]
     return PageSelection(selected=ordered[:max_pages], skipped=skipped)
 
 

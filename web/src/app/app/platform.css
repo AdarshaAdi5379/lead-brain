@@ -1,0 +1,227 @@
+.platform {
+  max-width: 1080px;
+  margin: 0 auto;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  color: #243246;
+}
+.platform > * + *,
+.platform .stack > * + * {
+  margin-top: 18px;
+}
+.platform h1,
+.platform h2,
+.platform strong {
+  color: #112037;
+  font-weight: 650;
+}
+.platform h1 {
+  font-size: clamp(24px, 3vw, 32px);
+  letter-spacing: -0.04em;
+}
+.platform h2 {
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.platform small {
+  display: block;
+  color: #607188;
+  font-size: 12px;
+  margin-top: 4px;
+}
+.platform .panel {
+  background: white;
+  border: 1px solid #dae1ea;
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: 0 2px 3px #17294304;
+  min-width: 0;
+}
+.platform .line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.platform .list {
+  padding: 0;
+  overflow: hidden;
+}
+.platform .list > .line {
+  padding: 16px 20px;
+  color: #25354e;
+}
+.platform .list > .line + .line {
+  border-top: 1px solid #e7ebf1;
+}
+.platform .list > a:hover,
+.platform tr:hover {
+  background: #f7fafc;
+}
+.platform .gridform {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 14px;
+}
+.platform label {
+  display: grid;
+  gap: 5px;
+  color: #475569;
+  font-size: 13px;
+  font-weight: 500;
+}
+.platform input:not([type="checkbox"]),
+.platform textarea,
+.platform select {
+  background: white;
+  color: #17243b;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  padding: 9px 12px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 14px;
+  width: 100%;
+}
+.platform textarea {
+  resize: vertical;
+}
+.platform .composer {
+  padding: 18px;
+  background: white;
+  border: 1px solid #c3cfdd;
+  border-radius: 16px;
+  box-shadow: 0 5px 18px #1b456507;
+}
+.platform .composer:focus-within {
+  border-color: #287470;
+}
+.platform .composer textarea {
+  outline: none;
+  border: 0;
+  padding: 6px;
+  font-size: 18px;
+}
+.platform .composer .font-mono {
+  font-size: 13px;
+  border: 1px solid #dae1ea;
+}
+.platform a {
+  color: #126964;
+  font-weight: 550;
+}
+.platform button,
+.platform .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid #d8e0ea;
+  background: white;
+  color: #25354e;
+  min-height: 38px;
+  padding: 8px 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.platform button:hover,
+.platform .btn:hover {
+  background: #f1f5f9;
+}
+.platform button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+.platform .primary {
+  background: #10675f;
+  border-color: #10675f;
+  color: white;
+}
+.platform .primary:hover {
+  background: #0b514b;
+}
+.platform .pill {
+  background: #eff3f8;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+.platform .completed {
+  background: #e1f4ee;
+  color: #146454;
+}
+.platform .running,
+.platform .queued {
+  background: #e8efff;
+  color: #264d9d;
+}
+.platform .awaiting_user_decision,
+.platform .paused {
+  background: #fff1ce;
+  color: #854b10;
+}
+.platform [role="alert"],
+.platform .failed {
+  color: #ae2436;
+  background: #fff1f3;
+  padding: 10px;
+  border-radius: 8px;
+}
+.platform details > summary {
+  cursor: pointer;
+  font-weight: 550;
+  color: #425570;
+}
+.platform details[open] > summary {
+  margin-bottom: 12px;
+}
+.platform pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f5f7fa;
+  font-size: 12px;
+  padding: 12px;
+  max-height: 320px;
+  overflow: auto;
+}
+.platform table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: left;
+}
+.platform td,
+.platform th {
+  padding: 12px;
+  max-width: 400px;
+  min-width: 120px;
+  vertical-align: top;
+  border-bottom: 1px solid #e2e8f0;
+}
+.platform th {
+  background: #f1f5f9;
+  text-transform: capitalize;
+}
+.platform progress {
+  width: 100%;
+  height: 10px;
+  accent-color: #10675f;
+}
+@media (max-width: 640px) {
+  .platform .panel,
+  .platform .composer {
+    padding: 14px;
+  }
+  .platform .list {
+    padding: 0;
+  }
+  .platform .list > .line {
+    padding: 14px;
+  }
+  .platform input:not([type="checkbox"]),
+  .platform select {
+    font-size: 16px;
+  }
+}

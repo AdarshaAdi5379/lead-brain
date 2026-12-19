@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
+from src.enrichment.normalizer import rejected_host
 from src.net.url_guard import UnsafeUrlError, validate_public_http_url
 
 # A leading token urllib would interpret as a scheme (letters/digits/+/-/. but
@@ -44,6 +45,9 @@ class SeedRow:
     # reason is preserved so runs report "Invalid/unsafe website URL" instead
     # of silently classifying the row as "no website".
     url_error: Optional[str] = None
+    business_id: Optional[str] = None
+    verified_social: Optional[str] = None
+    qualification_evidence: Optional[list[dict]] = None
 
 
 _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
@@ -100,9 +104,12 @@ def _validated_seed_url(
     # but ports on bare hosts ("example.com:8080") are NOT schemes.
     candidate = raw if _SCHEME_RE.match(raw) else f"https://{raw}"
     try:
-        return validate_public_http_url(candidate, resolve_dns=False), None
+        validated = validate_public_http_url(candidate, resolve_dns=False)
     except UnsafeUrlError as exc:
         return None, f"Invalid/unsafe website URL ({exc})"
+    if rejected_host(validated):
+        return None, None
+    return validated, None
 
 
 def load_seed_csv(csv_path: Path) -> list[SeedRow]:

@@ -1,0 +1,96 @@
+name: SaaS CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: leadbrain
+          POSTGRES_PASSWORD: leadbrain_test_pw
+          POSTGRES_DB: leadbrain_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U leadbrain -d leadbrain_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: valkey/valkey:8.1-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://leadbrain:leadbrain_test_pw@127.0.0.1:5432/leadbrain_test
+      DATABASE_URL: postgresql+psycopg://leadbrain:leadbrain_test_pw@127.0.0.1:5432/leadbrain_test
+      REDIS_URL: redis://127.0.0.1:6379/0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install SaaS Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-saas.txt
+
+      - name: Bytecode compile check
+        run: python -m compileall -q main.py dashboard.py src api workers tests migrations web/e2e
+
+      - name: Apply Postgres migrations
+        run: alembic upgrade head
+
+      - name: Run full Python test suite + Postgres integration
+        run: python -m unittest discover -s tests
+
+  web-frontend:
+    runs-on: ubuntu-latest
+    needs: python-backend
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install API Python deps for E2E backend
+        working-directory: .
+        run: pip install -r requirements-saas.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies & Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install chromium --with-deps
+
+      - name: Typecheck and build Next.js app
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Run SaaS Playwright E2E suite
+        run: npm run test:e2e

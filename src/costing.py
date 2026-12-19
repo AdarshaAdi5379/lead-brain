@@ -118,10 +118,11 @@ def _pricing_preset_for_model(model: str) -> Optional[PricingConfig]:
 
     presets: dict[str, PricingConfig] = {
         # Prices are based on OpenAI's published per-1M token rates, converted to per-1K.
-        "gpt-4.1": PricingConfig(input_cost_per_1k=0.002, output_cost_per_1k=0.008),
+        # Ordered most-specific-first so "gpt-4.1-mini-..." does not match "gpt-4.1-".
         "gpt-4.1-mini": PricingConfig(input_cost_per_1k=0.0004, output_cost_per_1k=0.0016),
         "gpt-4.1-nano": PricingConfig(input_cost_per_1k=0.0001, output_cost_per_1k=0.0004),
         "gpt-4o-mini": PricingConfig(input_cost_per_1k=0.00015, output_cost_per_1k=0.0006),
+        "gpt-4.1": PricingConfig(input_cost_per_1k=0.002, output_cost_per_1k=0.008),
     }
 
     if key in presets:

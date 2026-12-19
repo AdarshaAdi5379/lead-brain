@@ -28,6 +28,7 @@ _FREE_MAIL_DOMAINS = frozenset(
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 _PHONE_DIGITS_RE = re.compile(r"\d+")
+_TEXT_PHONE_TOKEN_RE = re.compile(r"\+?\d[\d\s().\-]{6,18}\d|\b\d{7,15}\b")
 
 
 def _tokens(text: Optional[str]) -> list[str]:
@@ -69,10 +70,12 @@ def brand_component(name: Optional[str], title: str, text: str) -> float:
 
     if _title_has_name_sequence(name_tokens, title_tokens):
         return 0.55
-    if title_containment >= 0.75:
+    if len(name_tokens) >= 3 and title_containment >= 0.75:
         return 0.55
     if len(name_tokens) >= 2:
-        if body_containment >= 0.75:
+        if _title_has_name_sequence(name_tokens, _tokens(text)) or (
+            len(name_tokens) >= 3 and body_containment >= 0.75
+        ):
             return 0.55
         if title_containment >= 0.5 or body_containment >= 0.4:
             return 0.30
@@ -91,7 +94,15 @@ def phone_component(lead_phone: Optional[str], text: str) -> float:
     digits = _as_digit_run(lead_phone)
     if len(digits) < 7:
         return 0.0
-    return 0.35 if digits in _as_digit_run(text) else 0.0
+    for token in _TEXT_PHONE_TOKEN_RE.findall(text or ""):
+        token_digits = _as_digit_run(token)
+        if not token_digits:
+            continue
+        if token_digits == digits or (
+            len(digits) >= 10 and len(token_digits) >= 10 and token_digits[-10:] == digits[-10:]
+        ):
+            return 0.35
+    return 0.0
 
 
 def _bare_host(url: str) -> str:
@@ -142,8 +153,20 @@ def score_candidate(candidate_url: str, *, title: str, text: str, lead: LeadCont
     signal scores 0 regardless of anything else (no phone/address-only
     acceptance), so directory-style or unrelated pages never pass.
     """
+    brand = brand_component(lead.business_name, title, text)
+    name_tokens = _tokens(lead.business_name)
+    generic_tokens = set(_tokens(lead.city) + _tokens(lead.state) + _tokens(lead.category))
+    if (
+        brand >= 0.55
+        and len(name_tokens) >= 2
+        and set(name_tokens).issubset(generic_tokens)
+        and not _title_has_name_sequence(name_tokens, _tokens(title))
+        and not _title_has_name_sequence(name_tokens, _tokens(text))
+    ):
+        brand = 0.30
+
     signals = {
-        "brand": brand_component(lead.business_name, title, text),
+        "brand": brand,
         "phone": phone_component(lead.phone, text),
         "email_domain": email_domain_component(candidate_url, lead.email),
         "location": location_component(lead.city, lead.state, f"{title} {text}"),
@@ -151,7 +174,17 @@ def score_candidate(candidate_url: str, *, title: str, text: str, lead: LeadCont
     }
     if signals["brand"] <= 0.0:
         return 0.0, signals
-    return min(1.0, sum(signals.values())), signals
+    total = min(1.0, sum(signals.values()))
+    # Partial brand overlap alone (e.g. industry word + phone/location) must not
+    # clear acceptance without an official email-domain match (H-9).
+    if signals["brand"] < 0.55 and signals["email_domain"] <= 0.0:
+        total = min(total, 0.70)
+    # Single-token business names are ambiguous; require either email-domain
+    # or both phone + location corroboration before clearing acceptance.
+    if len(name_tokens) == 1 and signals["email_domain"] <= 0.0:
+        if not (signals["phone"] > 0.0 and signals["location"] > 0.0):
+            total = min(total, 0.70)
+    return total, signals
 
 
 def email_domain_candidate(email: Optional[str]) -> Optional[str]:

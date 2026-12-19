@@ -52,13 +52,19 @@ def classify_social_url(raw: Optional[str]) -> Optional[str]:
     text = (raw or "").strip()
     if not text:
         return None
+    parsed = urlparse(text)
+    if parsed.scheme and parsed.scheme.lower() not in ("http", "https"):
+        return None
+    if not parsed.netloc:
+        return None
     host = _host_without_www(text)
-    path = urlparse(text).path or ""
+    path = parsed.path or ""
+    path_lower = path.lower()
     for keyword, (suffixes, _field) in _PLATFORMS.items():
         if not any(host == suffix or host.endswith("." + suffix) for suffix in suffixes):
             continue
         for skip in _SKIP_PATHS.get(keyword, ()):
-            if skip in path:
+            if skip in path_lower:
                 return None
         if keyword == "youtube_url" and not _is_youtube_profile(path, host):
             return None
@@ -92,6 +98,7 @@ def extract_social_urls(html: str, base_url: Optional[str]) -> tuple[dict[str, s
         return found, ordered
 
     soup = BeautifulSoup(html or "", "html.parser")
+    seen_keys: set[str] = set()
     for tag in soup.find_all("a", href=True):
         href = (tag.get("href") or "").strip()
         keyword = classify_social_url(href)
@@ -100,7 +107,9 @@ def extract_social_urls(html: str, base_url: Optional[str]) -> tuple[dict[str, s
         normalized = normalize_absolute_url(href, base_url)
         if not normalized:
             continue
-        if normalized not in ordered:
+        dedupe_key = normalized.split("://", 1)[-1].rstrip("/").lower()
+        if dedupe_key not in seen_keys:
+            seen_keys.add(dedupe_key)
             ordered.append(normalized)
         if keyword not in found:
             found[keyword] = normalized

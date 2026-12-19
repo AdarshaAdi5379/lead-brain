@@ -171,6 +171,7 @@ class SiteSeoAudit:
     sitemap_detected: bool
     severity_summary: tuple[SeoIssue, ...] = field(default_factory=tuple)
     pages: tuple[PageSeoAudit, ...] = field(default_factory=tuple)
+    well_known_probed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -193,6 +194,7 @@ class SiteSeoAudit:
             "pages_with_mixed_content": self.pages_with_mixed_content,
             "robots_txt_detected": int(self.robots_txt_detected),
             "sitemap_detected": int(self.sitemap_detected),
+            "well_known_probed": int(self.well_known_probed),
             "severity_summary": [issue.to_dict() for issue in self.severity_summary],
             "pages": [page.to_dict() for page in self.pages],
         }

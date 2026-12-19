@@ -1,10 +1,16 @@
 from __future__ import annotations
 
 import json
+import html
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional
+
+try:
+    import phonenumbers  # type: ignore
+except Exception:  # pragma: no cover
+    phonenumbers = None  # type: ignore
 
 from src.extraction_schema import ExtractedLead, validate_extracted_lead
 from src.llm.openai_responses import (
@@ -14,6 +20,7 @@ from src.llm.openai_responses import (
     create_response,
 )
 from src.scraping.browser_fetch import FetchResult
+from src.llm.provider import provider_for_task
 
 
 @dataclass(frozen=True)
@@ -28,6 +35,9 @@ _EMAIL_RE = re.compile(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b")
 _PHONE_RE = re.compile(r"^\+?[0-9().\-\s]{7,}$")
 
 _IP_ADDRESS_RE = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
+_ZIP_PLUS_4_RE = re.compile(r"^\d{5}-\d{4}$")
+_ZIP_AND_PHONE_RE = re.compile(r"^\d{5}\s+\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}$")
+_YYYYMMDD_RE = re.compile(r"^(?:19|20)\d{2}[01]\d[0-3]\d$")
 
 
 def _resolve_extraction_models(
@@ -41,16 +51,18 @@ def _resolve_extraction_models(
     The fallback is used for exactly one bounded retry on transient errors;
     it also defaults to the free router so no paid model is selected by default.
     """
+    active_provider = os.environ.get("LLM_PROVIDER", "none").strip().lower()
+    default_model = (os.environ.get("LLM_MODEL") or os.environ.get("OLLAMA_MODEL") or "qwen2.5:1.5b") if active_provider in {"ollama", "openai-compatible"} else "openrouter/free"
     primary = (
         model_primary
-        or os.environ.get("OPENROUTER_MODEL", "").strip()
+        or (os.environ.get("OPENROUTER_MODEL", "").strip() if active_provider not in {"ollama", "openai-compatible"} else "")
         or os.environ.get("OPENAI_MODEL_PRIMARY", "").strip()
-        or "openrouter/free"
+        or default_model
     )
     fallback = (
         model_fallback
         or os.environ.get("OPENAI_MODEL_FALLBACK", "").strip()
-        or "openrouter/free"
+        or primary
     )
     return primary, fallback
 
@@ -95,7 +107,10 @@ def extract_lead_from_fetch(
     except Exception:
         raise
 
-    lead = _parse_and_validate(output_text, fetch.final_url or fetch.url)
+    lead = ground_extraction_in_source(
+        _parse_and_validate(output_text, fetch.final_url or fetch.url),
+        fetch.final_url or fetch.url, (fetch.text or "") + "\n" + (fetch.html or ""),
+    )
     return ExtractionResult(lead=lead, usage=usage, raw_text=output_text)
 
 
@@ -135,8 +150,36 @@ def extract_lead_from_merged_content(
         timeout_s=timeout_s,
     )
 
-    lead = _parse_and_validate(output_text, source_url)
+    lead = ground_extraction_in_source(
+        _parse_and_validate(output_text, source_url), source_url,
+        merged_text + "\n" + "\n".join(contact_clues or []),
+    )
     return ExtractionResult(lead=lead, usage=usage, raw_text=output_text)
+
+
+def ground_extraction_in_source(lead: ExtractedLead, source_url: str, source: str) -> ExtractedLead:
+    """Retain identity and contact candidates only when present in fetched data."""
+    evidence = html.unescape(source or "")
+    normalized = " ".join(evidence.casefold().split())
+    name = lead.business_name
+    if name:
+        candidate = " ".join(name.casefold().split())
+        if not re.search(r"(?<!\w)" + re.escape(candidate) + r"(?!\w)", normalized):
+            name = None
+    email = lead.email
+    if email and not any(match.group().casefold() == email.casefold()
+                         for match in _EMAIL_RE.finditer(evidence)):
+        email = None
+    phone = lead.phone
+    if phone:
+        digits = re.sub(r"\D", "", phone)
+        candidates = (re.sub(r"\D", "", match.group()) for match in re.finditer(r"\+?\d[\d().\-\s]{5,}\d", evidence))
+        if not digits or not any(digits == candidate for candidate in candidates):
+            phone = None
+    # Timing and complexity cannot be established from model text. Technology
+    # detection is handled separately by the deterministic fingerprint engine.
+    return replace(lead, url=source_url, business_name=name, email=email, phone=phone,
+                   platform="unknown", complexity="unknown", load_speed="unknown")
 
 
 def _call_llm(
@@ -154,31 +197,20 @@ def _call_llm(
     errors (5xx, timeout, connection failure) get one bounded retry with the
     fallback model.
     """
-    try:
-        output_text, usage, _raw = create_response(
-            model=model,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            timeout_s=timeout_s,
-        )
-        return output_text, usage
-    except OpenAIHTTPError as exc:
-        if exc.status in NO_RETRY_STATUSES:
-            raise
-    except RuntimeError:
-        # Missing/invalid configuration (e.g. no API key): not transient.
-        raise
-    except Exception:
-        # Timeout / connection failure: transient by default.
-        pass
-
-    output_text, usage, _raw = create_response(
-        model=fallback,
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        timeout_s=timeout_s,
-    )
-    return output_text, usage
+    provider = provider_for_task("extraction")
+    provider.model = model
+    provider.timeout = timeout_s
+    result = provider.generate(system_prompt, user_prompt, transport=create_response)
+    if result.failure and result.error is not None:
+        exc = result.error
+        if not isinstance(exc, RuntimeError) or (isinstance(exc, OpenAIHTTPError) and exc.status not in NO_RETRY_STATUSES):
+            provider.model = fallback
+            result = provider.generate(system_prompt, user_prompt, transport=create_response)
+    if result.failure:
+        if result.error is not None:
+            raise result.error
+        raise RuntimeError(f"Inference unavailable: {result.failure}")
+    return result.text or "", result.usage
 
 
 def _system_prompt() -> str:
@@ -319,10 +351,18 @@ def _parse_and_validate(output_text: str, url: str) -> ExtractedLead:
     if "url" not in payload:
         payload["url"] = url
 
-    payload["email"] = _sanitize_email(payload.get("email"))
-    payload["phone"] = _sanitize_phone(payload.get("phone"))
-
     try:
+        allowed = {"url", "business_name", "phone", "email", "platform", "complexity",
+                   "load_speed", "extraction_success", "last_error"}
+        if set(payload) - allowed:
+            raise ValueError("Unsupported extraction fields")
+        for field in allowed - {"extraction_success"}:
+            if payload.get(field) is not None and not isinstance(payload[field], str):
+                raise ValueError(f"Invalid type for {field}")
+        if "extraction_success" in payload and not isinstance(payload["extraction_success"], bool):
+            raise ValueError("Invalid type for extraction_success")
+        payload["email"] = _sanitize_email(payload.get("email"))
+        payload["phone"] = _sanitize_phone(payload.get("phone"))
         return validate_extracted_lead(payload)
     except Exception as exc:
         # Surface a consistent failure payload for the pipeline.
@@ -390,12 +430,34 @@ def _sanitize_phone(value: Any) -> Optional[str]:
     if not text:
         return None
 
-    # Remove common label prefixes and keep the core.
+    # Remove common label prefixes and unbalanced edge parentheses.
     text = re.sub(r"(?i)\b(phone|tel|call)\b[:\s]*", "", text).strip()
+    if text.count("(") != text.count(")"):
+        text = text.replace("(", "").replace(")", "").strip()
     if _IP_ADDRESS_RE.match(text.lstrip("+")):
         return None
     if not _PHONE_RE.match(text):
         return None
+    if _ZIP_PLUS_4_RE.match(text) or _ZIP_AND_PHONE_RE.match(text) or _YYYYMMDD_RE.match(text):
+        return None
+    digits_only = "".join(ch for ch in text if ch.isdigit())
+    if not (7 <= len(digits_only) <= 15) or len(set(digits_only)) <= 1:
+        return None
+    if not text.startswith("+") and len(digits_only) > 11:
+        return None
+    if phonenumbers is not None:
+        regions = (None,) if text.startswith("+") else ("US", "GB", "AU", "AE", "CA", "DE", "FR", "IN")
+        possible = False
+        for region in regions:
+            try:
+                parsed = phonenumbers.parse(text, region)
+                if phonenumbers.is_possible_number(parsed):
+                    possible = True
+                    break
+            except phonenumbers.NumberParseException:
+                continue
+        if not possible:
+            return None
 
     # Normalize whitespace.
     return re.sub(r"\s+", " ", text)

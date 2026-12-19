@@ -20,6 +20,7 @@ from src.enrichment.base import (
 from src.enrichment.cache import CacheEntry, EnrichmentCache, query_key
 from src.enrichment.config import EnrichmentConfig
 from src.enrichment.match import email_domain_candidate, score_candidate
+from src.enrichment.normalizer import rejected_host
 from src.enrichment.report import EnrichmentReport
 from src.enrichment.search import SearchClient, build_search_query, search_web
 from src.enrichment.verifier import PageVerification, fetch_page
@@ -76,11 +77,19 @@ def _best_verified(
         page = fetch(candidate.url)
         if not page.ok:
             continue
+        final_url = (page.url or "").strip() or candidate.url
+        try:
+            final_url = validate_public_http_url(final_url, resolve_dns=False)
+        except UnsafeUrlError:
+            continue
+        if rejected_host(final_url):
+            continue
         score, signals = score_candidate(
-            candidate.url, title=page.title, text=page.text, lead=lead
+            final_url, title=page.title, text=page.text, lead=lead
         )
+        resolved = replace(candidate, url=final_url) if final_url != candidate.url else candidate
         if best is None or score > best[1]:
-            best = (candidate, score, signals)
+            best = (resolved, score, signals)
     return best
 
 
@@ -237,6 +246,7 @@ def _persist_found(connection: sqlite3.Connection, lead: LeadContext, result: En
             city=lead.city,
             state=lead.state,
             category=lead.category,
+            address=lead.address, postal_code=lead.postal_code, country=lead.country,
             website_url=result.website_url,
             source=result.source,
             confidence=result.confidence,

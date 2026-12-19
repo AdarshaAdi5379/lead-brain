@@ -4,7 +4,7 @@ import hashlib
 import sqlite3
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 from src.enrichment.base import LeadContext
 
@@ -27,8 +27,14 @@ def query_key(lead: LeadContext) -> str:
         lead.state or "",
         lead.category or "",
     ]
+    if lead.address or lead.postal_code or lead.country:
+        parts.extend([lead.address or "", lead.postal_code or "", lead.country or ""])
     payload = "|".join(str(part).strip().lower() for part in parts)
     return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+def _is_fresh(checked_at: float, ttl_seconds: int) -> bool:
+    return ttl_seconds <= 0 or (time.time() - float(checked_at)) <= ttl_seconds
 
 
 class EnrichmentCache:
@@ -47,7 +53,7 @@ class EnrichmentCache:
     def get(self, key: str) -> Optional[CacheEntry]:
         if key in self._memory:
             entry = self._memory[key]
-            if self.ttl_seconds <= 0 or time.time() - entry.checked_at <= self.ttl_seconds:
+            if _is_fresh(entry.checked_at, self.ttl_seconds):
                 return entry
         row = self.connection.execute(
             "SELECT status, website_url, source, confidence, error, checked_at "
@@ -64,25 +70,109 @@ class EnrichmentCache:
             error=row[4],
             checked_at=float(row[5] or 0),
         )
-        if self.ttl_seconds > 0 and time.time() - entry.checked_at > self.ttl_seconds:
+        if not _is_fresh(entry.checked_at, self.ttl_seconds):
             return None
         self._memory[key] = entry
         return entry
 
     def set(self, key: str, entry: CacheEntry) -> None:
+        ts = float(entry.checked_at or time.time())
+        stored = CacheEntry(
+            status=entry.status,
+            website_url=entry.website_url,
+            source=entry.source,
+            confidence=entry.confidence,
+            error=entry.error,
+            checked_at=ts,
+        )
         self.connection.execute(
             "INSERT OR REPLACE INTO website_enrichment_cache "
             "(query_key, status, website_url, source, confidence, error, checked_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (
                 key,
-                entry.status,
-                entry.website_url,
-                entry.source,
-                entry.confidence,
-                entry.error,
-                entry.checked_at or time.time(),
+                stored.status,
+                stored.website_url,
+                stored.source,
+                stored.confidence,
+                stored.error,
+                stored.checked_at,
             ),
         )
         self.connection.commit()
-        self._memory[key] = entry
+        self._memory[key] = stored
+
+
+class PostgresEnrichmentCache:
+    """PostgreSQL-backed cache using the ``website_enrichment_cache`` ORM table."""
+
+    def __init__(self, engine: Any, ttl_days: int = 30) -> None:
+        self._engine = engine
+        self.ttl_seconds = max(0, int(ttl_days)) * 86_400
+        self._memory: dict[str, CacheEntry] = {}
+
+    def get(self, key: str) -> Optional[CacheEntry]:
+        if key in self._memory and _is_fresh(self._memory[key].checked_at, self.ttl_seconds):
+            return self._memory[key]
+        from sqlalchemy.orm import Session
+
+        from src.storage.models import WebsiteEnrichmentCache
+
+        with Session(self._engine) as session:
+            row = session.get(WebsiteEnrichmentCache, key)
+            if row is None:
+                return None
+            entry = CacheEntry(
+                status=row.status,
+                website_url=row.website_url,
+                source=row.source,
+                confidence=row.confidence,
+                error=row.error,
+                checked_at=float(row.checked_at or 0),
+            )
+            if not _is_fresh(entry.checked_at, self.ttl_seconds):
+                return None
+            self._memory[key] = entry
+            return entry
+
+    def set(self, key: str, entry: CacheEntry) -> None:
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from sqlalchemy.orm import Session
+
+        from src.storage.models import WebsiteEnrichmentCache
+
+        ts = float(entry.checked_at or time.time())
+        stored = CacheEntry(
+            status=entry.status,
+            website_url=entry.website_url,
+            source=entry.source,
+            confidence=entry.confidence,
+            error=entry.error,
+            checked_at=ts,
+        )
+        with Session(self._engine) as session:
+            stmt = pg_insert(WebsiteEnrichmentCache).values(
+                query_key=key,
+                status=stored.status,
+                website_url=stored.website_url,
+                source=stored.source,
+                confidence=stored.confidence,
+                error=stored.error,
+                checked_at=stored.checked_at,
+            )
+            excluded = stmt.excluded
+            session.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["query_key"],
+                    set_={
+                        "status": excluded.status,
+                        "website_url": excluded.website_url,
+                        "source": excluded.source,
+                        "confidence": excluded.confidence,
+                        "error": excluded.error,
+                        "checked_at": excluded.checked_at,
+                    },
+                )
+            )
+            session.commit()
+        self._memory[key] = stored

@@ -34,7 +34,11 @@ def _clean(value: Optional[str]) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def _infer_page_type(url: str, is_homepage: bool) -> Optional[str]:
+def _infer_page_type(
+    url: str,
+    is_homepage: bool,
+    page_label: Optional[str] = None,
+) -> Optional[str]:
     if is_homepage:
         return "home"
     path = (urlparse(url).path or "").lower().strip("/")
@@ -43,17 +47,35 @@ def _infer_page_type(url: str, is_homepage: bool) -> Optional[str]:
         matched = _PAGE_TYPE_TOKENS.get(token)
         if matched:
             return matched
+    label = (page_label or "").strip().lower()
+    if label in _PAGE_TYPE_TOKENS:
+        return _PAGE_TYPE_TOKENS[label]
+    if "contact" in path:
+        return "contact"
+    if "about" in path:
+        return "about"
+    if "service" in path:
+        return "services"
     return "other"
 
 
-def extract_evidence(html: str, url: str, *, is_homepage: bool = False) -> PageEvidence:
+def extract_evidence(
+    html: str,
+    url: str,
+    *,
+    is_homepage: bool = False,
+    page_label: Optional[str] = None,
+) -> PageEvidence:
     """Deterministically extract every SEO signal from a page's HTML.
 
     Uses BeautifulSoup's ``html.parser`` (never executes scripts), runs purely
     on the already-bounded HTML string, and performs no network access.
     """
     html = html or ""
-    soup = BeautifulSoup(html, "html.parser")
+    try:
+        soup = BeautifulSoup(html, "lxml")
+    except Exception:
+        soup = BeautifulSoup(html, "html.parser")
 
     title_tag = soup.title
     title = _clean(title_tag.get_text(" ") if title_tag is not None else "")
@@ -143,7 +165,7 @@ def extract_evidence(html: str, url: str, *, is_homepage: bool = False) -> PageE
         mixed_content_count=mixed_content_count,
         sitemap_reference=sitemap_reference,
         robots_txt_reference=robots_txt_reference,
-        page_type=_infer_page_type(url, is_homepage=is_homepage),
+        page_type=_infer_page_type(url, is_homepage=is_homepage, page_label=page_label),
     )
 
 

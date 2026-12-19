@@ -1,0 +1,11 @@
+# Offline acceptance only. Adds fixture tooling and a writable leaf trust store.
+services:
+  crawler:
+    image: lead-crawler-security-test
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.security-test
+    tmpfs:
+      - /home/lead/.pki:rw,nosuid,size=8m,uid=10001,gid=10001
+    volumes:
+      - ./tests/security:/fixtures:ro

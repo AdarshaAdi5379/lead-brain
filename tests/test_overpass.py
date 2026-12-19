@@ -86,7 +86,7 @@ class TestOverpassElementParsing(unittest.TestCase):
         self.assertIsNotNone(candidate)
         self.assertEqual(candidate.business_name, "Ace Plumbing")
         self.assertEqual(candidate.phone, "+1-512-555-0100")
-        self.assertEqual(candidate.url, "https://aceplumbing.com/contact")
+        self.assertEqual(candidate.url, "https://www.aceplumbing.com/contact")
         self.assertEqual(candidate.city, "Austin")
         self.assertEqual(candidate.latitude, 30.1)
         self.assertEqual(candidate.longitude, -97.7)
@@ -150,6 +150,21 @@ class TestOpenStreetMapProvider(unittest.TestCase):
         # Prioritization puts Bob's Plumbing first because it has a website
         self.assertEqual(candidates[0].business_name, "Bob's Plumbing")
         self.assertEqual(candidates[1].business_name, "Ace Plumbing")
+
+    @patch("src.discovery.osm.OVERPASS_FALLBACK_URLS", ["https://backup.test"])
+    @patch("src.discovery.osm.geocode")
+    def test_incomplete_response_uses_backup_instead_of_caching_empty(self, mock_geocode):
+        mock_geocode.return_value = _BBox((10, 20, 11, 21))
+        provider = OpenStreetMapProvider()
+        provider._cache = _NoCache()
+        with patch.object(provider._http, "post_form", side_effect=[
+            {"elements": [], "remark": "runtime error: timed out"},
+            {"elements": [{"type":"node", "id":1, "tags":{"name":"Acme Plumbing",
+                                                        "website":"https://example.org"}}]},
+        ]) as post:
+            hits = provider.search(DiscoveryQuery(category="plumber", location="Austin, TX"))
+        self.assertEqual(post.call_args.args[0], "https://backup.test")
+        self.assertEqual([hit.business_name for hit in hits], ["Acme Plumbing"])
 
     @patch("src.discovery.osm.geocode")
     def test_search_overpass_failure_falls_back_to_nominatim(self, mock_geocode) -> None:
@@ -235,6 +250,20 @@ class TestNominatim(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertAlmostEqual(result.lat, 30.2672, places=3)
         self.assertEqual(result.country, "United States")
+
+    @patch("src.discovery.nominatim._harness")
+    def test_cached_city_preserves_search_area(self, mock_harness):
+        mock_harness.get_json.return_value = [{
+            "lat": "30.2", "lon": "-97.7",
+            "boundingbox": ["30.1", "30.5", "-97.9", "-97.5"],
+        }]
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "src.discovery.nominatim._cache", DiskCache(Path(tmp), ttl_hours=24)
+        ):
+            first = geocode("Austin, TX")
+            self.assertEqual(first.bbox, (30.1, -97.9, 30.5, -97.5))
+            self.assertEqual(first, geocode("Austin, TX"))
+        mock_harness.get_json.assert_called_once()
 
     @patch("src.discovery.nominatim._harness")
     def test_geocode_empty_returns_none(self, mock_harness) -> None:

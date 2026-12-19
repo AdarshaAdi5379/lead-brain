@@ -35,7 +35,11 @@ class CrmServiceTest(unittest.TestCase):
         self.service = CrmService(self.db.path, workbook_path=self.wb)
 
     def tearDown(self) -> None:
+        wb = self.db.path.parent / f"{self.db.path.stem}_crm.xlsx"
         self.db.close()
+        for path in (wb, wb.with_suffix(".bak.xlsx")):
+            if path.exists():
+                path.unlink()
         for suffix in ("", ".bak.xlsx"):
             path = self.wb if not suffix else self.wb.with_suffix(suffix)
             if path.exists():
@@ -118,7 +122,11 @@ class CrmDashboardDataPathTest(unittest.TestCase):
         self.db.add_lead(name="Sushi Bar", website="https://sushi.com", city="Dallas")
 
     def tearDown(self) -> None:
+        wb = self.db.path.parent / f"{self.db.path.stem}_crm.xlsx"
         self.db.close()
+        for path in (wb, wb.with_suffix(".bak.xlsx")):
+            if path.exists():
+                path.unlink()
 
     def test_records_from_editor_df(self) -> None:
         import dashboard

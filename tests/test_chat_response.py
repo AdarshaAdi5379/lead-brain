@@ -58,7 +58,7 @@ def route(intent: Intent = Intent.SEARCH) -> IntentRoute:
 
 class ResponseGeneratorTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.config = chat_config()
+        self.config = chat_config(llm_backend="ollama")
 
     def generator(self, backend: FakeLLMBackend) -> ResponseGenerator:
         return ResponseGenerator(backend, self.config)
@@ -78,12 +78,23 @@ class ResponseGeneratorTests(unittest.TestCase):
         self.assertEqual(backend.calls, [])
 
     def test_rag_mode_when_backend_grounded(self) -> None:
-        backend = FakeLLMBackend("Joe's Pizzeria is the strongest lead with seo 35/100.")
+        backend = FakeLLMBackend("Joe's Pizzeria is the strongest lead for redesign.")
         response = self.generator(backend).generate(route(), context_for((1, INTEL)))
         self.assertEqual(response.mode, ChatMode.RAG)
         self.assertTrue(response.grounded)
         self.assertIn("Joe's Pizzeria", response.answer)
         self.assertGreater(len(backend.calls), 0)
+
+    def test_rag_falls_back_on_unsupported_numeric_claims(self) -> None:
+        for claim in ("Joe's Pizzeria has 900 employees.",
+                      "Joe's Pizzeria has ten employees.",
+                      "Joe's Pizzeria has twenty employees.",
+                      "Joe's Pizzeria has ½ the market.",
+                      "Joe's Pizzeria has an average revenue."):
+            with self.subTest(claim=claim):
+                response = self.generator(FakeLLMBackend(claim)).generate(route(), context_for((1, INTEL)))
+                self.assertEqual(response.mode, ChatMode.RETRIEVAL_SUMMARY)
+                self.assertNotIn(claim, response.answer)
 
     def test_rag_falls_back_to_summary_on_hallucination(self) -> None:
         backend = FakeLLMBackend("Moon Cafe on Mars is the best redesign pick.")
@@ -95,6 +106,14 @@ class ResponseGeneratorTests(unittest.TestCase):
         backend = FakeLLMBackend(None)
         response = self.generator(backend).generate(route(), context_for((1, INTEL)))
         self.assertEqual(response.mode, ChatMode.RETRIEVAL_SUMMARY)
+
+    def test_count_of_retrieved_leads_is_deterministic(self) -> None:
+        backend = FakeLLMBackend("Joe's Pizzeria has ten leads.")
+        response = self.generator(backend).generate(
+            IntentRoute(intent=Intent.SEARCH, raw_query="How many retrieved leads?"), context_for((1, INTEL), (2, INTEL2))
+        )
+        self.assertIn("2 retrieved leads", response.answer)
+        self.assertEqual(backend.calls, [])
 
     def test_compare_renders_markdown_table(self) -> None:
         gen = self.generator(FakeLLMBackend(available=False))

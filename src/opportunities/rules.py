@@ -119,6 +119,20 @@ def audit_int(audit: dict[str, Any], key: str) -> int:
     return as_int(audit.get(key))
 
 
+def well_known_probed(audit: dict[str, Any]) -> bool:
+    """Whether /robots.txt and /sitemap.xml were actually probed.
+
+    Real SiteSeoAudit payloads explicitly carry ``well_known_probed`` (0 when
+    SEO_PROBE_ROBOTS is disabled, 1 when probed). Legacy/synthetic audit dicts
+    without this key default to True for backward compatibility.
+    """
+    if not isinstance(audit, dict) or not audit:
+        return False
+    if "well_known_probed" in audit:
+        return bool(as_int(audit.get("well_known_probed")))
+    return True
+
+
 def audit_pages(audit: dict[str, Any]) -> list[dict[str, Any]]:
     return [page for page in (audit.get("pages") or []) if isinstance(page, dict)]
 

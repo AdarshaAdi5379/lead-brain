@@ -18,15 +18,15 @@ class SearchConfig:
 
     # Master switch: when off the pipeline never indexes and search is disabled.
     enabled: bool = True
-    # Embedder backend: "auto" | "hash" | "sentence".
-    embedder: str = "auto"
-    # sentence-transformers model (and fallback when the primary fails to load).
+    # Embedder backend: "auto" | "hash" | "fastembed" | "sentence".
+    embedder: str = "hash"
+    # Embedding model (and fallback when the primary fails to load).
     embedding_model: str = "all-MiniLM-L6-v2"
     embedding_model_fallback: str = "bge-small-en-v1.5"
     embedding_device: str = "cpu"
     # Feature-space size for the deterministic hashing embedder.
     hash_dimensions: int = 512
-    # Vector store backend: "auto" | "sqlite" | "chroma".
+    # Vector store backend: "auto" | "sqlite" | "sqlite_vec" | "chroma".
     vector_store: str = "auto"
     chroma_dir: Path = field(default_factory=lambda: PROJECT_ROOT / "data" / "chroma")
     # Embedding batch size (both backends).
@@ -48,7 +48,7 @@ def from_settings(module: Any = settings_module) -> SearchConfig:
     """Build a SearchConfig from the environment-backed settings module."""
     return SearchConfig(
         enabled=bool(getattr(module, "SEARCH_ENABLED", True)),
-        embedder=str(getattr(module, "SEARCH_EMBEDDER", "auto")).strip().lower(),
+        embedder=str(getattr(module, "SEARCH_EMBEDDER", "hash")).strip().lower(),
         embedding_model=str(
             getattr(module, "SEARCH_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
         ),

@@ -32,7 +32,7 @@ class TestUpsertDedupe(unittest.TestCase):
                 run_id=self.run_id,
             ),
         )
-        self.assertTrue(key1.startswith("biz://"))
+        self.assertEqual(self.connection.execute("SELECT business_id FROM leads").fetchone()[0], key1)
 
     def test_upsert_dedupes_business_key(self) -> None:
         key1 = upsert_lead(
@@ -63,7 +63,7 @@ class TestUpsertDedupe(unittest.TestCase):
         )
         self.assertEqual(key1, key2)
         row = self.connection.execute(
-            "SELECT score, priority FROM leads WHERE website_url_normalized = ?",
+            "SELECT score, priority FROM leads WHERE business_id = ?",
             (key1,),
         ).fetchone()
         self.assertEqual(int(row["score"]), 50)

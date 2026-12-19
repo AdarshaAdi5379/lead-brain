@@ -50,10 +50,59 @@ _DIRECTORY_HOSTS = frozenset(
         "dexknows.com",
         "hotfrog.com",
         "find-us-here.com",
+        # Third-party booking, delivery, link-in-bio, and health directory portals
+        "opentable.com",
+        "opentable.com.au",
+        "opentable.co.uk",
+        "opentable.ca",
+        "menulog.com.au",
+        "ubereats.com",
+        "doordash.com",
+        "deliveroo.com",
+        "deliveroo.com.au",
+        "deliveroo.co.uk",
+        "zomato.com",
+        "fresha.com",
+        "vagaro.com",
+        "booksy.com",
+        "linktr.ee",
+        "nhs.uk",
+        # Map shortlinks & regional local business/healthcare directories
+        "maps.app.goo.gl",
+        "goo.gl",
+        "g.page",
+        "maps.google.com",
+        "practo.com",
+        "justdial.com",
+        "sulekha.com",
+        "eka.care",
+        "lybrate.com",
+        "indiamart.com",
+        "clinicspots.com",
+        "hexahealth.com",
+        "medibuddy.in",
+        "1mg.com",
+        "magicpin.in",
+        "swiggy.com",
+        "urbancompany.com",
+        "vyaparify.com",
+        "cybo.com",
+        "infobel.com",
+        "infobel.in",
+        "drlogy.com",
+        "mappls.com",
+        "bharatibiz.com",
+        "bharatbz.com",
+        "bio.site",
     }
 )
 
 _REJECTED_HOSTS = _SOCIAL_HOSTS | _DIRECTORY_HOSTS
+
+
+def listing_platform(domain: str) -> str:
+    """Canonical third-party network for independent result corroboration."""
+    return next((item for item in _REJECTED_HOSTS if domain == item or domain.endswith("." + item)), "")
 
 
 def rejected_host(url: str) -> bool:

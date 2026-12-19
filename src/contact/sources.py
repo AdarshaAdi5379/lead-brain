@@ -11,6 +11,7 @@ SCHEMA = "schema"
 VISIBLE_TEXT = "visible_text"
 LLM = "llm"
 OSM = "osm"
+OVERTURE = "overture"
 CSV = "csv"
 
 _SOURCE_RANKS: dict[str, int] = {
@@ -21,6 +22,7 @@ _SOURCE_RANKS: dict[str, int] = {
     VISIBLE_TEXT: 70,
     LLM: 60,
     OSM: 40,
+    OVERTURE: 40,
     CSV: 30,
 }
 
@@ -131,6 +133,12 @@ def better_contact(
     if incoming_rank < existing_rank:
         return existing_value, existing_source, existing_confidence
     if (incoming_confidence or 0) > (existing_confidence or 0):
+        return incoming_value, incoming_source, incoming_confidence
+    if (
+        (incoming_confidence or 0) == (existing_confidence or 0)
+        and incoming_source == CSV
+        and existing_source == CSV
+    ):
         return incoming_value, incoming_source, incoming_confidence
     return existing_value, existing_source, existing_confidence
 

@@ -56,6 +56,7 @@ class Opportunity:
             "score": self.score,
             "severity": self.severity,
             "confidence": self.confidence,
+            "claim_type": "inferred_opportunity",
             "evidence": list(self.evidence),
             "business_impact": self.business_impact,
             "implementation_effort": self.implementation_effort,

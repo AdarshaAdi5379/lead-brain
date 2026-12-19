@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
+from src.storage.identity import candidate_keys, match_business, updated_identity
 from dataclasses import dataclass, replace
 from typing import Optional
 
@@ -57,10 +59,30 @@ class LeadUpsert:
     enrichment_confidence: Optional[float] = None
     enrichment_last_error: Optional[str] = None
     enrichment_last_checked_at: Optional[str] = None
+    business_id: Optional[str] = None
+    branch_identity: Optional[str] = None
+
+
+def find_business(connection: sqlite3.Connection, lead: LeadUpsert, *, workspace_id=None) -> Optional[str]:
+    if lead.business_id:
+        condition, params = "business_id = ?", [lead.business_id]
+    else:
+        name, osm_id = candidate_keys(lead)
+        condition = "json_extract(branch_identity, '$.business_name') = ? OR branch_identity IS NULL"
+        params = [name]
+        if osm_id:
+            condition += " OR json_extract(branch_identity, '$.osm_id') = ?"
+            params.append(osm_id)
+    rows = connection.execute(
+        "SELECT business_id, branch_identity, business_name, city, state, country, address, "
+        "postal_code, osm_type, osm_id, category, website_url, website_url_normalized "
+        f"FROM leads WHERE workspace_id IS ? AND ({condition})", (workspace_id, *params))
+    return match_business(lead, rows)
 
 
 UPSERT_SQL = """
 INSERT INTO leads (
+  business_id, workspace_id, branch_identity,
   run_id,
   business_name,
   phone,
@@ -109,6 +131,7 @@ INSERT INTO leads (
   enrichment_last_checked_at
 )
 VALUES (
+  :business_id, :workspace_id, :branch_identity,
   :run_id,
   :business_name,
   :phone,
@@ -156,7 +179,10 @@ VALUES (
   :enrichment_last_error,
   :enrichment_last_checked_at
 )
-ON CONFLICT(website_url_normalized) DO UPDATE SET
+ON CONFLICT(business_id) DO UPDATE SET
+  branch_identity = excluded.branch_identity,
+  website_url_normalized = CASE WHEN excluded.website_url IS NULL THEN leads.website_url_normalized
+                                ELSE excluded.website_url_normalized END,
   run_id = excluded.run_id,
   -- Preservation rule (H-5 fix): contact/identity/enrichment columns are
   -- protected against destructive updates — a NULL, empty, whitespace-only
@@ -308,7 +334,7 @@ def _business_dedupe_key(
     )
 
 
-def upsert_lead(connection: sqlite3.Connection, lead: LeadUpsert) -> str:
+def upsert_lead(connection: sqlite3.Connection, lead: LeadUpsert, *, commit: bool = True, workspace_id=None) -> str:
     # Missing-value preservation (H-5): blank text fields count as missing
     # before any dedupe/merge/SQL logic sees them.
     lead = _normalize_blank_fields(lead)
@@ -337,13 +363,17 @@ def upsert_lead(connection: sqlite3.Connection, lead: LeadUpsert) -> str:
                 f"run_id {lead.run_id} does not exist in scraping_runs; create the run first"
             )
 
+    if not connection.in_transaction:
+        connection.execute("BEGIN IMMEDIATE")
+    business_id = find_business(connection, lead, workspace_id=workspace_id) or uuid.uuid4().hex
+
     # Preservation: a weaker incoming value never overwrites a stronger stored
     # one (same validity rules, source rank, then confidence as the source
     # engine uses); a stronger incoming value still replaces the stored one.
     existing = connection.execute(
-        "SELECT phone, email, phone_source, email_source, phone_confidence, email_confidence "
-        "FROM leads WHERE website_url_normalized = ?",
-        (website_url_normalized,),
+        "SELECT phone, email, phone_source, email_source, phone_confidence, email_confidence, id, branch_identity "
+        "FROM leads WHERE business_id = ?",
+        (business_id,),
     ).fetchone()
     if existing is not None:
         phone, phone_source, phone_confidence = better_contact(
@@ -359,6 +389,9 @@ def upsert_lead(connection: sqlite3.Connection, lead: LeadUpsert) -> str:
     connection.execute(
         UPSERT_SQL,
         {
+            "workspace_id": workspace_id,
+            "business_id": business_id,
+            "branch_identity": updated_identity(lead, existing[7] if existing else None),
             "run_id": lead.run_id,
             "business_name": lead.business_name,
             "phone": phone,
@@ -406,8 +439,12 @@ def upsert_lead(connection: sqlite3.Connection, lead: LeadUpsert) -> str:
             "enrichment_last_checked_at": lead.enrichment_last_checked_at,
         },
     )
-    connection.commit()
-    return website_url_normalized
+    if existing is not None:
+        from src.storage.evidence import materialize_sqlite
+        materialize_sqlite(connection, existing[6])
+    if commit:
+        connection.commit()
+    return business_id
 
 
 def update_crm_fields(

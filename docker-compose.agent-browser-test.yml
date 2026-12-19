@@ -1,0 +1,16 @@
+# Fixture-only overlay; never deploy host source mounts.
+services:
+  crawler:
+    image: lead-agent-browser-security-test
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.security-test
+      args:
+        BASE_IMAGE: lead-crawler-agent-browser
+    environment:
+      AGENT_BROWSER_ENABLED: "1"
+      ANONYMIZED_TELEMETRY: "false"
+      BROWSER_USE_VERSION_CHECK: "false"
+      BROWSER_USE_SETUP_LOGGING: "false"
+    volumes:
+      - ./src:/app/src:ro

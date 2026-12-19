@@ -1,0 +1,20 @@
+# Fly.io flat-rate container spec for Patchright/Chromium ARQ Workers
+# Keep Chromium workers on predictable fixed-RAM VMs (2GB+ per instance).
+app = "lead-brain-worker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/Dockerfile.worker"
+
+[env]
+  ENVIRONMENT = "production"
+  LOG_FORMAT_JSON = "1"
+  WORKER_BROWSER_CONCURRENCY = "2"
+  WORKER_BULK_LLM_MODEL = "openrouter/free"
+
+[processes]
+  worker = "python -m arq workers.tasks.WorkerSettings"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2048mb"

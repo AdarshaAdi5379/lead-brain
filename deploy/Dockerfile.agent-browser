@@ -1,0 +1,13 @@
+ARG CRAWLER_BASE=lead-crawler-crawl4ai
+FROM ${CRAWLER_BASE} AS browser
+USER root
+COPY requirements-agent-browser.lock.txt /opt/lead-requirements-agent-browser.lock.txt
+RUN pip install --no-cache-dir -r /opt/lead-requirements-agent-browser.lock.txt && \
+    pip check && pip freeze > /opt/lead-agent-dependencies.txt && \
+    BROWSER_USE_SETUP_LOGGING=false python -c 'from browser_use import Agent'
+COPY src/scraping /app/src/scraping
+COPY docs/licenses/Browser-Use-0.11.13-LICENSE.txt /opt/Browser-Use-LICENSE.txt
+ENV ANONYMIZED_TELEMETRY=false BROWSER_USE_VERSION_CHECK=false \
+    BROWSER_USE_SETUP_LOGGING=false BROWSER_USE_LOGGING_LEVEL=error DO_NOT_TRACK=1 \
+    AGENT_BROWSER_ENABLED=1
+USER 10001:10001

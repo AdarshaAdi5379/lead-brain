@@ -28,7 +28,11 @@ class EnrichmentConfig:
     cache_ttl_days: int = 30
     user_agent: str = "lead-brain/1.0 (local lead finder; enrichment)"
     search_url: str = "https://html.duckduckgo.com/html/"
+    search_backend: str = "auto"
+    searxng_url: str = ""
     search_timeout_s: float = 12.0
+    exa_mcp: bool = False
+    jina_reader: bool = False
 
 
 def from_settings(settings: object, defaults: Optional[EnrichmentConfig] = None) -> EnrichmentConfig:
@@ -68,6 +72,10 @@ def from_settings(settings: object, defaults: Optional[EnrichmentConfig] = None)
         cache_ttl_days=_int("ENRICHMENT_CACHE_TTL_DAYS", base.cache_ttl_days),
         user_agent=getattr(settings, "ENRICHMENT_USER_AGENT", None) or base.user_agent,
         search_url=getattr(settings, "ENRICHMENT_SEARCH_URL", None) or base.search_url,
+        search_backend=(getattr(settings, "ENRICHMENT_SEARCH_BACKEND", None) or base.search_backend).strip().lower(),
+        searxng_url=(getattr(settings, "ENRICHMENT_SEARXNG_URL", None) or base.searxng_url).strip().rstrip("/"),
+        exa_mcp=_bool("ENRICHMENT_EXA_MCP", base.exa_mcp),
+        jina_reader=_bool("ENRICHMENT_JINA_READER", base.jina_reader),
         search_timeout_s=_float("ENRICHMENT_SEARCH_TIMEOUT_S", base.search_timeout_s),
     )
 

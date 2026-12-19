@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Optional
 
 from src.chat import prompts
@@ -18,7 +19,8 @@ from src.chat.config import ChatConfig
 from src.chat.context_builder import build_context_block, build_lead_block
 from src.chat.llm import LLMBackend, NoLLMBackend
 from src.chat.memory import ConversationMemory
-from src.chat.safety import fenced_data, sanitize_text, validate_grounded_answer
+from src.chat.safety import contains_numeric_claim, fenced_data, sanitize_text, validate_grounded_answer
+from src.llm.provider import provider_for_chat_config
 
 logger = logging.getLogger("lead.chat.response")
 
@@ -43,6 +45,14 @@ class ResponseGenerator:
         context: RetrievedContext,
         memory: Optional[ConversationMemory] = None,
     ) -> ChatResponse:
+        # The retrieval result is capped; state the scope explicitly and never
+        # present it as the count of all leads in the database.
+        if re.fullmatch(r"\s*(?:how many|count)\s+retrieved\s+leads\s*\??\s*", route.raw_query, re.IGNORECASE):
+            count = len(context.retrieved_leads)
+            return self._response(
+                route, context, mode=ChatMode.RETRIEVAL_SUMMARY,
+                answer=f"{count} retrieved leads in this result set.", grounded=True,
+            )
         if context.strategy is RetrievalStrategy.LEAD_DETAIL:
             return self._detail_response(route, context)
         if context.is_empty:
@@ -160,8 +170,17 @@ class ResponseGenerator:
                 fenced_data([body]) if body else "",
                 history_text=memory.history_text(max_turns=4) if memory else "",
             )
-            answer = self.backend.synthesize(prompts.SYSTEM_PROMPT, user_prompt)
+            result = provider_for_chat_config(self.config).generate(
+                prompts.SYSTEM_PROMPT, user_prompt, backend=self.backend
+            )
+            answer = result.text
             if not answer or not answer.strip():
+                return None
+            # A number appearing in retrieved text does not establish that a
+            # model's calculation or attribution is correct. Use the existing
+            # deterministic summary for numeric answers until claims can be
+            # checked against structured, field-level evidence.
+            if contains_numeric_claim(answer):
                 return None
             names = [
                 str(lead.lead.get("business_name") or f"Lead #{lead.lead_id}")
@@ -212,7 +231,7 @@ def _lead_bullet(lead: RetrievedLead, index: int) -> str:
     parts = [f"[{index}] **{name}**"]
     meta = [p for p in (intel_lead.get("category"), _location(intel_lead)) if p]
     if meta:
-        parts.append(" · ".join(meta))
+        parts.append(" · " + " · ".join(meta))
     metrics = []
     if score.get("final_score") is not None:
         metrics.append(f"lead {score['final_score']}/100")

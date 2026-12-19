@@ -14,6 +14,7 @@ from typing import Any, Mapping, Optional, Sequence
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _PLACEHOLDER_RE = re.compile(r"\{[a-z_]+\}")
 _QUOTED_NAME_RE = re.compile(r'"([^"]{2,80})"')
+_SCORE_OUT_OF_100_RE = re.compile(r"\b(\d{1,3})\s*/\s*100\b")
 
 _DEFAULT_MAX_CHARS = 8000
 
@@ -89,16 +90,40 @@ def validate_llm_message(
             issues.append(f"LLM draft references an unknown name: {name}.")
 
     if not issues:
-        terms: list[str] = []
-        terms += [name.lower() for name in allowed]
-        terms += [
+        allowed_scores: set[int] = set()
+        for section in ("seo", "visual", "opportunity_summary"):
+            block = context.get(section) or {}
+            if isinstance(block, Mapping):
+                for key in ("site_score", "visual_score", "opportunity_score"):
+                    val = block.get(key)
+                    if isinstance(val, (int, float)):
+                        allowed_scores.add(int(val))
+        for opp in context.get("top_opportunities") or []:
+            if isinstance(opp, Mapping) and isinstance(opp.get("score"), (int, float)):
+                allowed_scores.add(int(opp["score"]))
+        for raw_num in _SCORE_OUT_OF_100_RE.findall(message):
+            if int(raw_num) not in allowed_scores:
+                issues.append(f"LLM draft cites an unverified score ({raw_num}/100).")
+                break
+
+    if not issues:
+        lowered_msg = message.lower()
+        name_terms = [name.lower() for name in allowed]
+        finding_terms: list[str] = [
             str(getattr(fact, "label", "") or "").lower() for fact in facts
-        ]
-        terms += [
+        ] + [
             str(getattr(fact, "phrase", "") or "").lower() for fact in facts
         ]
-        messages = message.lower()
-        if not any(term and term in messages for term in terms):
+        for opp in context.get("top_opportunities") or []:
+            if isinstance(opp, Mapping) and opp.get("label"):
+                finding_terms.append(str(opp["label"]).lower())
+        finding_terms = [t for t in finding_terms if t]
+        has_name = any(term and term in lowered_msg for term in name_terms)
+        has_finding = any(term in lowered_msg for term in finding_terms)
+        if finding_terms:
+            if not (has_finding or (not facts and has_name)):
+                issues.append("LLM draft is not grounded in the supplied facts.")
+        elif not has_name:
             issues.append("LLM draft is not grounded in the supplied facts.")
     return (not issues, issues)
 

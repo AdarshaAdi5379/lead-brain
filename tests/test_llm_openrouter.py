@@ -26,8 +26,8 @@ class _FakeResponse:
     def __exit__(self, *args) -> bool:
         return False
 
-    def read(self) -> bytes:
-        return self._raw
+    def read(self, size: int = -1) -> bytes:
+        return self._raw if size < 0 else self._raw[:size]
 
 
 def _http_error(status: int, body: str = "boom") -> urllib.error.HTTPError:
@@ -85,12 +85,12 @@ def _valid_extraction_payload() -> dict:
 
 class TestOpenRouterConfig(unittest.TestCase):
     def test_default_base_url(self) -> None:
-        with patch.dict(os.environ, {}, clear=True):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter"}, clear=True):
             self.assertEqual(_base_url(), "https://openrouter.ai/api/v1")
 
     def test_base_url_from_env(self) -> None:
         with patch.dict(
-            os.environ, {"OPENROUTER_BASE_URL": "https://custom.example/v2"}, clear=True
+            os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_BASE_URL": "https://custom.example/v2"}, clear=True
         ):
             self.assertEqual(_base_url(), "https://custom.example/v2")
 
@@ -121,12 +121,12 @@ class TestOpenRouterConfig(unittest.TestCase):
 
     def test_api_key_loaded_from_env(self) -> None:
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test-key"}, clear=True):
-            self.assertEqual(_api_key(), "sk-test-key")
+            self.assertEqual(_api_key(provider="openrouter"), "sk-test-key")
 
     def test_api_key_missing_raises_without_leaking(self) -> None:
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(RuntimeError) as ctx:
-                _api_key()
+                _api_key(provider="openrouter")
             message = str(ctx.exception)
             self.assertIn("OPENROUTER_API_KEY", message)
             self.assertNotIn("sk-", message)
@@ -134,8 +134,8 @@ class TestOpenRouterConfig(unittest.TestCase):
 
 class TestOpenRouterResponse(unittest.TestCase):
     def test_successful_response_parsed(self) -> None:
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
-            with patch("urllib.request.urlopen", return_value=_FakeResponse(_valid_extraction_payload())) as mock_urlopen:
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
+            with patch("src.llm.openai_responses.open_inference", return_value=_FakeResponse(_valid_extraction_payload())) as mock_urlopen:
                 output_text, usage, payload = create_response(
                     model="openrouter/free",
                     system_prompt="sys",
@@ -153,18 +153,19 @@ class TestOpenRouterResponse(unittest.TestCase):
         self.assertEqual(body["model"], "openrouter/free")
 
     def test_successful_extraction_validates_schema(self) -> None:
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
-            with patch("urllib.request.urlopen", return_value=_FakeResponse(_valid_extraction_payload())):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
+            with patch("src.llm.openai_responses.open_inference", return_value=_FakeResponse(_valid_extraction_payload())):
                 result = extract_lead_from_fetch(_fetch())
         self.assertTrue(result.lead.extraction_success)
         self.assertEqual(result.lead.business_name, "Acme Plumbing")
-        self.assertEqual(result.lead.phone, "512-555-0100")
+        # The fake page has no phone evidence even though the model supplied one.
+        self.assertIsNone(result.lead.phone)
         self.assertIsNotNone(result.usage)
 
     def test_malformed_json_yields_pipeline_safe_failed_lead(self) -> None:
         payload = {"choices": [{"message": {"content": "sorry, no json here"}}]}
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
-            with patch("urllib.request.urlopen", return_value=_FakeResponse(payload)):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
+            with patch("src.llm.openai_responses.open_inference", return_value=_FakeResponse(payload)):
                 result = main_module._extract_from_fetch(_seed(), _fetch())
         self.assertFalse(result["extraction_success"])
         self.assertIn("LLM extraction failed", result["last_error"] or "")
@@ -175,8 +176,8 @@ class TestOpenRouterFailureHandling(unittest.TestCase):
     def _call(self, *, urlopen_side_effect):
         from src.llm_extraction import _call_llm
 
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
-            with patch("urllib.request.urlopen", side_effect=urlopen_side_effect) as mock_urlopen:
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
+            with patch("src.llm.openai_responses.open_inference", side_effect=urlopen_side_effect) as mock_urlopen:
                 try:
                     _call_llm(
                         model="openrouter/free",
@@ -204,9 +205,9 @@ class TestOpenRouterFailureHandling(unittest.TestCase):
     def test_500_retried_once_then_raises(self) -> None:
         from src.llm_extraction import _call_llm
 
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
             with patch(
-                "urllib.request.urlopen",
+                "src.llm.openai_responses.open_inference",
                 side_effect=[_http_error(500, "server error"), _http_error(500, "server error")],
             ) as mock_urlopen:
                 with self.assertRaises(OpenAIHTTPError):
@@ -223,7 +224,7 @@ class TestOpenRouterFailureHandling(unittest.TestCase):
         with patch.dict(
             os.environ,
             {
-                "OPENROUTER_API_KEY": "sk-test",
+                "LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test",
                 "OPENROUTER_MODEL": "some-primary",
                 "OPENAI_MODEL_FALLBACK": "some-fallback",
             },
@@ -232,7 +233,7 @@ class TestOpenRouterFailureHandling(unittest.TestCase):
             from src.llm_extraction import _call_llm
 
             with patch(
-                "urllib.request.urlopen",
+                "src.llm.openai_responses.open_inference",
                 side_effect=[_http_error(500, "server error"), _FakeResponse(_valid_extraction_payload())],
             ) as mock_urlopen:
                 output_text, usage = _call_llm(
@@ -252,9 +253,9 @@ class TestOpenRouterFailureHandling(unittest.TestCase):
     def test_timeout_retried_once_then_succeeds(self) -> None:
         from src.llm_extraction import _call_llm
 
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
             with patch(
-                "urllib.request.urlopen",
+                "src.llm.openai_responses.open_inference",
                 side_effect=[
                     urllib.error.URLError("timed out"),
                     _FakeResponse(_valid_extraction_payload()),
@@ -272,7 +273,7 @@ class TestOpenRouterFailureHandling(unittest.TestCase):
         self.assertIsNotNone(usage)
 
     def test_429_through_pipeline_degrades_to_failed_lead(self) -> None:
-        with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-test"}, clear=True):
+        with patch.dict(os.environ, {"LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "sk-test"}, clear=True):
             with patch(
                 "src.llm.openai_responses.create_response",
                 side_effect=OpenAIHTTPError(429, "rate limited"),

@@ -10,3 +10,8 @@ class DiscoveryQuery:
 
     category: str
     location: str
+    country: str = ""
+
+    @property
+    def full_location(self) -> str:
+        return f"{self.location}, {self.country}" if self.country else self.location

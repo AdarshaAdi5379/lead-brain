@@ -1,0 +1,59 @@
+# Overlay on compose.yaml under a separate project name. Use the light profile.
+x-managed: &managed
+  LEADBRAIN_MANAGED: "1"
+  ENVIRONMENT: production
+  AI_REMOTE_ALLOWED_ORIGINS: ${AI_ORIGIN:-}
+  AI_MAX_CONCURRENCY: "2"
+  LOG_FORMAT_JSON: "1"
+  SENTRY_DSN: ${SENTRY_DSN:-}
+  SENTRY_TRACES_SAMPLE_RATE: "0"
+
+services:
+  api:
+    networks: [backend, web_api, api_outbound]
+    ports: ["127.0.0.1:18080:8000"]
+    environment:
+      <<: *managed
+      AUTH_JWT_SECRET: ""
+      API_ENFORCE_CREDITS: "1"
+      API_CORS_ORIGINS: ${APP_ORIGIN:?HTTPS dashboard required}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:?}
+      AUTH_JWT_ISSUER: ${AUTH_JWT_ISSUER:?}
+      AUTH_JWT_AUDIENCE: ${AUTH_JWT_AUDIENCE:?}
+      MANAGED_SOURCE_URL: ${MANAGED_SOURCE_URL:?}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Stripe test key required}
+      STRIPE_PRICE_STARTER: ${STRIPE_PRICE_STARTER:?}
+      STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:?}
+      STRIPE_PRICE_AGENCY: ${STRIPE_PRICE_AGENCY:?}
+      STRIPE_PRICE_CREDITS: ${STRIPE_PRICE_CREDITS:?}
+      CHAT_LLM_BACKEND: ${MANAGED_CHAT:-none}
+      CHAT_OPENAI_COMPATIBLE_BASE_URL: ${AI_ORIGIN:-}/v1
+      CHAT_OPENAI_COMPATIBLE_MODEL: ${AI_MODEL:-}
+      CHAT_OPENAI_COMPATIBLE_API_KEY: ${AI_KEY:-}
+  worker:
+    environment:
+      <<: *managed
+      WORKER_ENFORCE_CREDITS: "1"
+      AGENT_MODEL_PROVIDER: none
+      LLM_PROVIDER: ${MANAGED_EXTRACTION:-none}
+      LLM_BASE_URL: ${AI_ORIGIN:-}/v1
+      LLM_MODEL: ${AI_MODEL:-}
+      LLM_API_KEY: ${AI_KEY:-}
+      NOMINATIM_URL: ${NOMINATIM_URL:?Use a contracted or private geocoder}
+      OVERPASS_FALLBACK_URLS: ""
+      OVERPASS_API_URL: ${OVERPASS_API_URL:?Use a contracted or private discovery endpoint}
+      OSM_USER_AGENT: ${OSM_USER_AGENT:?Operator contact required}
+  web:
+    build:
+      args:
+        NEXT_PUBLIC_SELF_HOST: "0"
+        NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:?}
+        NEXT_PUBLIC_SOURCE_URL: ${MANAGED_SOURCE_URL:?}
+    environment:
+      SELF_HOST_PASSWORD: ""
+      AUTH_JWT_SECRET: ""
+      SELF_HOST_ORIGIN: ${APP_ORIGIN:?}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:?}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:?}
+networks:
+  api_outbound: {}

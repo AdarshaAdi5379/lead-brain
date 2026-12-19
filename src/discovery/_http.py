@@ -32,7 +32,9 @@ class HttpBackoff:
     server's rate limit.
     """
 
-    def __init__(self, *, delay: float, max_retries: int, backoff: float) -> None:
+    def __init__(self, *, delay: float, max_retries: int, backoff: float,
+                 timeout: float = HTTP_TIMEOUT_SECONDS) -> None:
+        self.timeout = timeout
         self.delay = max(0.0, float(delay))
         self.max_retries = max(0, int(max_retries))
         self.backoff = max(0.0, float(backoff))
@@ -53,9 +55,10 @@ class HttpBackoff:
         last_error: Optional[BaseException] = None
         for attempt in range(self.max_retries + 1):
             self._throttle()
+            self._last_request = time.monotonic()
             try:
                 request = urllib.request.Request(url, data=body, headers=_headers())
-                with urllib.request.urlopen(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+                with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     raw = response.read().decode("utf-8", errors="replace")
                 self._last_request = time.monotonic()
                 return json.loads(raw)

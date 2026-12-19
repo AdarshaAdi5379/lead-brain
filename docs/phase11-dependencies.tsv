@@ -1,0 +1,502 @@
+scope	package	version	declaration_or_metadata	manifest_role
+app	alembic	1.20.1	MIT	declared
+app	annotated-doc	0.0.7	MIT	resolved
+app	annotated-types	0.8.0	MIT	resolved
+app	anyio	4.16.0	MIT	resolved
+app	arq	0.28.0	MIT License	declared
+app	beautifulsoup4	4.15.0	MIT License	declared
+app	boto3	1.44.20	Apache-2.0	declared
+app	botocore	1.44.20	Apache-2.0	resolved
+app	certifi	2026.11.20	Mozilla Public License 2.0 (MPL 2.0)	resolved
+app	cffi	2.1.1	MIT-0	resolved
+app	charset-normalizer	3.5.3	MIT	resolved
+app	click	8.5.1	BSD-3-Clause	resolved
+app	courlan	1.5.0	Apache-2.0	resolved
+app	cryptography	51.0.1	Apache-2.0 OR BSD-3-Clause	resolved
+app	dateparser	1.5.1	BSD-3-Clause	resolved
+app	ddgs	9.16.1	MIT	declared
+app	et_xmlfile	2.0.0	MIT License	resolved
+app	extruct	0.18.0	BSD License	declared
+app	fastapi	0.165.2	MIT	declared
+app	frostwork	0.2.2	Apache-2.0	resolved
+app	h11	0.16.0	MIT License	resolved
+app	hiredis	3.5.0	MIT License	resolved
+app	html-text	0.7.1	MIT	resolved
+app	html5lib	1.1	MIT License	resolved
+app	htmldate	1.11.0	Apache-2.0	resolved
+app	httptools	0.9.0	MIT	resolved
+app	idna	3.21	BSD-3-Clause	resolved
+app	jmespath	1.1.0	MIT License	resolved
+app	jstyleson	0.0.2	MIT License	resolved
+app	lxml	6.2.1	BSD-3-Clause	declared
+app	lxml_html_clean	0.4.7	BSD-3-Clause	resolved
+app	Mako	1.4.3	MIT	resolved
+app	MarkupSafe	3.0.4	BSD-3-Clause	resolved
+app	mf2py	2.0.2	MIT License	resolved
+app	openpyxl	3.1.5	MIT License	declared
+app	opentelemetry-api	1.46.1	Apache-2.0	resolved
+app	pgvector	0.5.1	MIT	declared
+app	phonenumbers	9.0.45	Apache-2.0	declared
+app	pillow	13.0.0	MIT-CMU	declared
+app	pip	25.0.1	MIT License	image tool
+app	primp	2.0.2	MIT License	resolved
+app	psycopg	3.3.9	LGPL-3.0-only	declared
+app	psycopg-binary	3.3.9	LGPL-3.0-only	resolved
+app	pycparser	3.12	BSD-3-Clause	resolved
+app	pydantic	2.14.4	MIT	resolved
+app	pydantic_core	2.50.5	MIT	resolved
+app	PyJWT	2.15.1	MIT	declared
+app	pyparsing	3.3.3	MIT	resolved
+app	pyrdfa3	3.6.5	W3C License	resolved
+app	python-dateutil	2.9.0.post0	BSD License | Apache Software License	resolved
+app	python-dotenv	1.2.4	BSD-3-Clause	declared
+app	pytz	2026.6	MIT License	resolved
+app	PyYAML	6.0.4	MIT License	resolved
+app	rdflib	7.6.0	BSD License	resolved
+app	redis	5.3.1	MIT License	declared
+app	regex	2026.12.6	Apache-2.0 AND CNRI-Python	resolved
+app	requests	2.34.2	Apache Software License	resolved
+app	s3transfer	0.19.3	Apache Software License	resolved
+app	selectolax	1.0.2	MIT	declared
+app	sentry-sdk	3.0.2	MIT	declared
+app	six	1.17.0	MIT License	resolved
+app	soupsieve	4.1.4	MIT	resolved
+app	SQLAlchemy	2.1.10	MIT	declared
+app	starlette	1.10.0	BSD-3-Clause	resolved
+app	trafilatura	2.4.0	Apache-2.0	declared
+app	typing-inspection	0.4.5	MIT	resolved
+app	typing_extensions	4.16.0	PSF-2.0	resolved
+app	tzlocal	5.4.5	MIT	resolved
+app	urllib3	2.8.0	MIT	resolved
+app	uvicorn	0.56.0	BSD-3-Clause	declared
+app	uvloop	0.23.0	Apache Software License | MIT License	resolved
+app	w3lib	2.6.0	BSD-3-Clause	resolved
+app	watchfiles	1.3.0	MIT License	resolved
+app	webencodings	0.6.1	BSD License	resolved
+app	websockets	17.4	BSD-3-Clause	resolved
+crawler-browser	greenlet	3.5.6	MIT AND PSF-2.0	resolved
+crawler-browser	patchright	1.64.4	Apache-2.0	declared
+crawler-browser	pip	25.0.1	MIT License	image tool
+crawler-browser	playwright	1.65.3	Apache-2.0	declared
+crawler-browser	pyee	14.0.0	MIT License	resolved
+crawler-browser	selectolax	1.0.2	MIT	declared
+crawler-browser	typing_extensions	4.16.0	PSF-2.0	resolved
+crawler-http	pip	25.0.1	MIT License	image tool
+crawler-http	selectolax	1.0.2	MIT	declared
+agent-browser	aiofiles	25.1.0	Apache Software License	resolved
+agent-browser	aiohappyeyeballs	2.7.1	Python Software Foundation License	resolved
+agent-browser	aiohttp	3.14.5	Apache-2.0 AND MIT	resolved
+agent-browser	aiosignal	1.4.0	Apache Software License	resolved
+agent-browser	aiosqlite	0.22.1	MIT License	resolved
+agent-browser	alphashape	1.3.1	MIT License	resolved
+agent-browser	annotated-types	0.8.0	MIT	resolved
+agent-browser	anthropic	0.125.0	MIT License	resolved
+agent-browser	anyio	4.16.0	MIT	declared
+agent-browser	attrs	26.1.0	MIT	resolved
+agent-browser	Authlib	1.9.11	BSD License	resolved
+agent-browser	beautifulsoup4	4.15.0	MIT License	resolved
+agent-browser	brotli	1.2.1	MIT	declared
+agent-browser	browser-use	0.11.13	MIT License	declared
+agent-browser	browser-use-sdk	3.12.1	MIT	resolved
+agent-browser	bubus	1.5.6	MIT License	resolved
+agent-browser	cdp-use	1.4.5	MIT License	resolved
+agent-browser	certifi	2026.11.20	Mozilla Public License 2.0 (MPL 2.0)	resolved
+agent-browser	cffi	2.1.1	MIT-0	resolved
+agent-browser	chardet	7.7.0	0BSD	resolved
+agent-browser	charset-normalizer	3.5.3	MIT	resolved
+agent-browser	click	8.5.1	BSD-3-Clause	resolved
+agent-browser	click-log	0.4.0	MIT License	resolved
+agent-browser	cloudpickle	3.1.3	BSD-3-Clause	resolved
+agent-browser	Crawl4AI	0.9.6	Apache-2.0 + see attribution in docs/licenses	declared
+agent-browser	cryptography	51.0.1	Apache-2.0 OR BSD-3-Clause	resolved
+agent-browser	cssselect	1.6.0	BSD-3-Clause	resolved
+agent-browser	defusedxml	0.7.1	Python Software Foundation License	resolved
+agent-browser	distro	1.9.0	Apache Software License	resolved
+agent-browser	docstring_parser	0.18.0	MIT License	resolved
+agent-browser	fake-useragent	2.2.0	Apache-2.0	resolved
+agent-browser	fastuuid	0.14.0	BSD License	resolved
+agent-browser	filelock	4.3.3	MIT	resolved
+agent-browser	frozenlist	1.8.0	Apache-2.0	resolved
+agent-browser	fsspec	2026.9.0	BSD-3-Clause	resolved
+agent-browser	google-api-core	2.46.0	Apache Software License	resolved
+agent-browser	google-api-python-client	2.204.0	Apache Software License	resolved
+agent-browser	google-auth	2.63.4	Apache Software License	resolved
+agent-browser	google-auth-httplib2	0.4.4	Apache Software License	resolved
+agent-browser	google-auth-oauthlib	1.5.0	Apache Software License	resolved
+agent-browser	google-genai	1.75.0	Apache-2.0	resolved
+agent-browser	googleapis-common-protos	1.76.0	Apache-2.0	resolved
+agent-browser	greenlet	3.5.6	MIT AND PSF-2.0	resolved
+agent-browser	groq	1.7.0	Apache Software License	resolved
+agent-browser	h11	0.16.0	MIT License	resolved
+agent-browser	h2	4.4.1	MIT	resolved
+agent-browser	hf-xet	1.8.0	Apache-2.0	resolved
+agent-browser	hpack	4.2.0	MIT	resolved
+agent-browser	httpcore	1.0.9	BSD-3-Clause	resolved
+agent-browser	httpcore2	2.18.1	BSD-3-Clause	resolved
+agent-browser	httplib2	0.32.1	MIT License	resolved
+agent-browser	httpx	0.29.0	BSD-3-Clause	resolved
+agent-browser	httpx2	2.18.1	BSD-3-Clause	resolved
+agent-browser	huggingface_hub	2.6.0	Apache Software License	resolved
+agent-browser	humanize	4.17.0	MIT	resolved
+agent-browser	hyperframe	6.1.0	MIT License	resolved
+agent-browser	idna	3.21	BSD-3-Clause	resolved
+agent-browser	importlib_metadata	10.2.0	Apache-2.0	resolved
+agent-browser	inquirerpy	0.3.4	MIT License	resolved
+agent-browser	Jinja2	3.1.6	BSD License	resolved
+agent-browser	jiter	0.19.0	MIT	resolved
+agent-browser	joblib	1.6.0	BSD-3-Clause	resolved
+agent-browser	joserfc	1.8.0	BSD License	resolved
+agent-browser	jsonschema	4.26.0	MIT	resolved
+agent-browser	jsonschema-specifications	2025.9.1	MIT	resolved
+agent-browser	lark	1.3.1	MIT License	resolved
+agent-browser	lazy-importer	0.1.0	Apache-2.0	resolved
+agent-browser	lxml	6.2.1	BSD-3-Clause	resolved
+agent-browser	markdown-it-py	4.3.0	MIT License	resolved
+agent-browser	markdownify	1.2.4	MIT License	resolved
+agent-browser	MarkupSafe	3.0.4	BSD-3-Clause	resolved
+agent-browser	mcp	2.3.0	MIT License	declared
+agent-browser	mcp-types	2.3.0	MIT License	resolved
+agent-browser	mdurl	0.1.2	MIT License	resolved
+agent-browser	multidict	7.2.1	Apache-2.0	resolved
+agent-browser	networkx	3.7	BSD-3-Clause	resolved
+agent-browser	nltk	3.10.4	Apache Software License	resolved
+agent-browser	numpy	2.5.5	BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0	resolved
+agent-browser	oauthlib	4.0.1	BSD-3-Clause	resolved
+agent-browser	ollama	0.6.5	MIT	resolved
+agent-browser	openai	2.54.0	Apache Software License	resolved
+agent-browser	opentelemetry-api	1.46.1	Apache-2.0	resolved
+agent-browser	packaging	26.4	Apache-2.0 OR BSD-2-Clause	resolved
+agent-browser	patchright	1.64.4	Apache-2.0	declared
+agent-browser	pfzy	0.3.4	MIT License	resolved
+agent-browser	pillow	13.0.0	MIT-CMU	declared
+agent-browser	pip	25.0.1	MIT License	image tool
+agent-browser	playwright	1.65.3	Apache-2.0	declared
+agent-browser	playwright-stealth	2.0.3	MIT	resolved
+agent-browser	portalocker	2.10.1	BSD License	resolved
+agent-browser	posthog	8.15.2	MIT	resolved
+agent-browser	prompt_toolkit	3.0.53	BSD License	resolved
+agent-browser	propcache	0.5.4	Apache-2.0	resolved
+agent-browser	proto-plus	1.29.0	Apache Software License	resolved
+agent-browser	protobuf	7.36.2	3-Clause BSD License	resolved
+agent-browser	psutil	7.2.2	BSD-3-Clause	resolved
+agent-browser	pyasn1	0.6.5	BSD-2-Clause	resolved
+agent-browser	pyasn1_modules	0.4.2	BSD License	resolved
+agent-browser	pycparser	3.12	BSD-3-Clause	resolved
+agent-browser	pydantic	2.14.4	MIT	resolved
+agent-browser	pydantic-settings	2.15.0	MIT	declared
+agent-browser	pydantic_core	2.50.5	MIT	resolved
+agent-browser	pyee	14.0.0	MIT License	resolved
+agent-browser	Pygments	2.21.0	BSD-2-Clause	resolved
+agent-browser	PyJWT	2.15.1	MIT	resolved
+agent-browser	pyOpenSSL	26.5.1	Apache-2.0	resolved
+agent-browser	PyOTP	2.12.4	MIT	resolved
+agent-browser	pyparsing	3.3.3	MIT	resolved
+agent-browser	pypdf	7.3.1	BSD-3-Clause	declared
+agent-browser	python-docx	1.2.0	MIT License	resolved
+agent-browser	python-dotenv	1.2.4	BSD-3-Clause	resolved
+agent-browser	python-multipart	0.0.34	Apache-2.0	resolved
+agent-browser	PyYAML	6.0.4	MIT License	resolved
+agent-browser	rank-bm25	0.2.2	Apache2.0	resolved
+agent-browser	referencing	0.37.0	MIT	resolved
+agent-browser	regex	2026.12.6	Apache-2.0 AND CNRI-Python	resolved
+agent-browser	reportlab	5.1.3	BSD License	resolved
+agent-browser	requests	2.34.2	Apache Software License	resolved
+agent-browser	requests-oauthlib	2.0.0	BSD License	resolved
+agent-browser	rich	15.0.0	MIT License	resolved
+agent-browser	rpds-py	2026.9.1	MIT	resolved
+agent-browser	rtree	1.4.1	MIT	resolved
+agent-browser	scipy	1.18.1	BSD License	resolved
+agent-browser	screeninfo	0.8.1	MIT License	resolved
+agent-browser	selectolax	1.0.2	MIT	declared
+agent-browser	shapely	2.2.0	BSD-3-Clause	resolved
+agent-browser	sniffio	1.3.1	MIT License | Apache Software License	resolved
+agent-browser	snowballstemmer	2.2.0	BSD License	resolved
+agent-browser	soupsieve	4.1.4	MIT	resolved
+agent-browser	sse-starlette	3.7.1	BSD-3-Clause	resolved
+agent-browser	starlette	1.10.0	BSD-3-Clause	resolved
+agent-browser	tenacity	9.1.4	Apache Software License	resolved
+agent-browser	tiktoken	0.14.0	MIT License	resolved
+agent-browser	tokenizers	0.23.3	Apache Software License	resolved
+agent-browser	tqdm	4.70.1	MPL-2.0 AND MIT	resolved
+agent-browser	trimesh	5.2.2	MIT License	resolved
+agent-browser	truststore	0.10.5	MIT	resolved
+agent-browser	typing-inspection	0.4.5	MIT	resolved
+agent-browser	typing_extensions	4.16.0	PSF-2.0	resolved
+agent-browser	unclecode-litellm	1.81.13	MIT	resolved
+agent-browser	uritemplate	4.2.0	BSD 3-Clause OR Apache-2.0	resolved
+agent-browser	urllib3	2.8.0	MIT	resolved
+agent-browser	uuid7	0.1.0	MIT License	resolved
+agent-browser	uvicorn	0.56.0	BSD-3-Clause	resolved
+agent-browser	wcwidth	0.9.6	MIT License	resolved
+agent-browser	websockets	16.1.1	BSD-3-Clause	resolved
+agent-browser	xxhash	3.8.2	BSD-2-Clause	resolved
+agent-browser	yarl	1.25.1	Apache-2.0	resolved
+agent-browser	zipp	4.1.2	MIT	resolved
+crawl4ai	aiofiles	25.1.0	Apache Software License	resolved
+crawl4ai	aiohappyeyeballs	2.7.1	Python Software Foundation License	resolved
+crawl4ai	aiohttp	3.14.5	Apache-2.0 AND MIT	resolved
+crawl4ai	aiosignal	1.4.0	Apache Software License	resolved
+crawl4ai	aiosqlite	0.22.1	MIT License	resolved
+crawl4ai	alphashape	1.3.1	MIT License	resolved
+crawl4ai	annotated-types	0.8.0	MIT	resolved
+crawl4ai	anyio	4.16.0	MIT	resolved
+crawl4ai	attrs	26.1.0	MIT	resolved
+crawl4ai	beautifulsoup4	4.15.0	MIT License	resolved
+crawl4ai	brotli	1.2.1	MIT	declared
+crawl4ai	certifi	2026.11.20	Mozilla Public License 2.0 (MPL 2.0)	resolved
+crawl4ai	cffi	2.1.1	MIT-0	resolved
+crawl4ai	chardet	7.7.0	0BSD	resolved
+crawl4ai	charset-normalizer	3.5.3	MIT	resolved
+crawl4ai	click	8.5.1	BSD-3-Clause	resolved
+crawl4ai	click-log	0.4.0	MIT License	resolved
+crawl4ai	cloudpickle	3.1.3	BSD-3-Clause	resolved
+crawl4ai	Crawl4AI	0.9.6	Apache-2.0 + see attribution in docs/licenses	declared
+crawl4ai	cryptography	51.0.1	Apache-2.0 OR BSD-3-Clause	resolved
+crawl4ai	cssselect	1.6.0	BSD-3-Clause	resolved
+crawl4ai	defusedxml	0.7.1	Python Software Foundation License	resolved
+crawl4ai	fake-useragent	2.2.0	Apache-2.0	resolved
+crawl4ai	fastuuid	0.14.0	BSD License	resolved
+crawl4ai	filelock	4.3.3	MIT	resolved
+crawl4ai	frozenlist	1.8.0	Apache-2.0	resolved
+crawl4ai	fsspec	2026.9.0	BSD-3-Clause	resolved
+crawl4ai	greenlet	3.5.6	MIT AND PSF-2.0	resolved
+crawl4ai	h11	0.16.0	MIT License	resolved
+crawl4ai	h2	4.4.1	MIT	resolved
+crawl4ai	hf-xet	1.8.0	Apache-2.0	resolved
+crawl4ai	hpack	4.2.0	MIT	resolved
+crawl4ai	httpcore	1.0.9	BSD-3-Clause	resolved
+crawl4ai	httpcore2	2.18.1	BSD-3-Clause	resolved
+crawl4ai	httpx	0.29.0	BSD-3-Clause	resolved
+crawl4ai	httpx2	2.18.1	BSD-3-Clause	resolved
+crawl4ai	huggingface_hub	2.6.0	Apache Software License	resolved
+crawl4ai	humanize	4.17.0	MIT	resolved
+crawl4ai	hyperframe	6.1.0	MIT License	resolved
+crawl4ai	idna	3.21	BSD-3-Clause	resolved
+crawl4ai	importlib_metadata	10.2.0	Apache-2.0	resolved
+crawl4ai	Jinja2	3.1.6	BSD License	resolved
+crawl4ai	jiter	0.19.0	MIT	resolved
+crawl4ai	joblib	1.6.0	BSD-3-Clause	resolved
+crawl4ai	jsonschema	4.26.0	MIT	resolved
+crawl4ai	jsonschema-specifications	2025.9.1	MIT	resolved
+crawl4ai	lark	1.3.1	MIT License	resolved
+crawl4ai	lazy-importer	0.1.0	Apache-2.0	resolved
+crawl4ai	lxml	6.2.1	BSD-3-Clause	resolved
+crawl4ai	markdown-it-py	4.3.0	MIT License	resolved
+crawl4ai	MarkupSafe	3.0.4	BSD-3-Clause	resolved
+crawl4ai	mdurl	0.1.2	MIT License	resolved
+crawl4ai	multidict	7.2.1	Apache-2.0	resolved
+crawl4ai	networkx	3.7	BSD-3-Clause	resolved
+crawl4ai	nltk	3.10.4	Apache Software License	resolved
+crawl4ai	numpy	2.5.5	BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0	resolved
+crawl4ai	openai	3.66.0	Apache-2.0	resolved
+crawl4ai	packaging	26.4	Apache-2.0 OR BSD-2-Clause	resolved
+crawl4ai	patchright	1.64.4	Apache-2.0	declared
+crawl4ai	pillow	13.0.0	MIT-CMU	resolved
+crawl4ai	pip	25.0.1	MIT License	image tool
+crawl4ai	playwright	1.65.3	Apache-2.0	declared
+crawl4ai	playwright-stealth	2.0.3	MIT	resolved
+crawl4ai	propcache	0.5.4	Apache-2.0	resolved
+crawl4ai	psutil	7.2.2	BSD-3-Clause	resolved
+crawl4ai	pycparser	3.12	BSD-3-Clause	resolved
+crawl4ai	pydantic	2.14.4	MIT	resolved
+crawl4ai	pydantic_core	2.50.5	MIT	resolved
+crawl4ai	pyee	14.0.0	MIT License	resolved
+crawl4ai	Pygments	2.21.0	BSD-2-Clause	resolved
+crawl4ai	pyOpenSSL	26.5.1	Apache-2.0	resolved
+crawl4ai	python-dotenv	1.2.4	BSD-3-Clause	resolved
+crawl4ai	PyYAML	6.0.4	MIT License	resolved
+crawl4ai	rank-bm25	0.2.2	Apache2.0	resolved
+crawl4ai	referencing	0.37.0	MIT	resolved
+crawl4ai	regex	2026.12.6	Apache-2.0 AND CNRI-Python	resolved
+crawl4ai	requests	2.34.2	Apache Software License	resolved
+crawl4ai	rich	15.0.0	MIT License	resolved
+crawl4ai	rpds-py	2026.9.1	MIT	resolved
+crawl4ai	rtree	1.4.1	MIT	resolved
+crawl4ai	scipy	1.18.1	BSD License	resolved
+crawl4ai	selectolax	1.0.2	MIT	declared
+crawl4ai	shapely	2.2.0	BSD-3-Clause	resolved
+crawl4ai	sniffio	1.3.1	MIT License | Apache Software License	resolved
+crawl4ai	snowballstemmer	2.2.0	BSD License	resolved
+crawl4ai	soupsieve	4.1.4	MIT	resolved
+crawl4ai	tiktoken	0.14.0	MIT License	resolved
+crawl4ai	tokenizers	0.23.3	Apache Software License	resolved
+crawl4ai	tqdm	4.70.1	MPL-2.0 AND MIT	resolved
+crawl4ai	trimesh	5.2.2	MIT License	resolved
+crawl4ai	truststore	0.10.5	MIT	resolved
+crawl4ai	typing-inspection	0.4.5	MIT	resolved
+crawl4ai	typing_extensions	4.16.0	PSF-2.0	resolved
+crawl4ai	unclecode-litellm	1.81.13	MIT	resolved
+crawl4ai	urllib3	2.8.0	MIT	resolved
+crawl4ai	xxhash	3.8.2	BSD-2-Clause	resolved
+crawl4ai	yarl	1.25.1	Apache-2.0	resolved
+crawl4ai	zipp	4.1.2	MIT	resolved
+web	node_modules/@alloc/quick-lru	5.3.0	MIT	resolved
+web	node_modules/@clerk/backend	3.36.0	MIT	resolved
+web	node_modules/@clerk/mosaic	0.15.0	MIT	resolved
+web	node_modules/@clerk/nextjs	7.11.0	MIT	direct
+web	node_modules/@clerk/react	6.20.1	MIT	resolved
+web	node_modules/@clerk/shared	4.53.0	MIT	resolved
+web	node_modules/@emnapi/runtime	1.11.3	MIT	resolved
+web	node_modules/@floating-ui/core	1.8.0	MIT	resolved
+web	node_modules/@floating-ui/dom	1.8.0	MIT	resolved
+web	node_modules/@floating-ui/react	0.27.20	MIT	resolved
+web	node_modules/@floating-ui/react-dom	2.1.9	MIT	resolved
+web	node_modules/@floating-ui/utils	0.2.12	MIT	resolved
+web	node_modules/@img/colour	1.1.0	MIT	resolved
+web	node_modules/@img/sharp-darwin-arm64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-darwin-x64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-freebsd-wasm32	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-libvips-darwin-arm64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-darwin-x64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linux-arm	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linux-arm64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linux-ppc64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linux-riscv64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linux-s390x	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linux-x64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linuxmusl-arm64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-libvips-linuxmusl-x64	1.3.5	LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-linux-arm	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linux-arm64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linux-ppc64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linux-riscv64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linux-s390x	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linux-x64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linuxmusl-arm64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-linuxmusl-x64	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-wasm32	0.35.6	Apache-2.0 AND LGPL-3.0-or-later AND MIT	resolved
+web	node_modules/@img/sharp-webcontainers-wasm32	0.35.6	Apache-2.0	resolved
+web	node_modules/@img/sharp-win32-arm64	0.35.6	Apache-2.0 AND LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-win32-ia32	0.35.6	Apache-2.0 AND LGPL-3.0-or-later	resolved
+web	node_modules/@img/sharp-win32-x64	0.35.6	Apache-2.0 AND LGPL-3.0-or-later	resolved
+web	node_modules/@jridgewell/gen-mapping	0.3.13	MIT	resolved
+web	node_modules/@jridgewell/remapping	2.3.5	MIT	resolved
+web	node_modules/@jridgewell/resolve-uri	3.1.3	MIT	resolved
+web	node_modules/@jridgewell/sourcemap-codec	1.6.0	MIT	resolved
+web	node_modules/@jridgewell/trace-mapping	0.3.31	MIT	resolved
+web	node_modules/@mapbox/jsonlint-lines-primitives	2.0.3	MIT	resolved
+web	node_modules/@mapbox/point-geometry	1.1.0	ISC	resolved
+web	node_modules/@mapbox/tiny-sdf	2.3.0	BSD-2-Clause	resolved
+web	node_modules/@mapbox/unitbezier	0.0.1	BSD-2-Clause	resolved
+web	node_modules/@mapbox/vector-tile	2.0.5	BSD-3-Clause	resolved
+web	node_modules/@mapbox/whoots-js	3.1.0	ISC	resolved
+web	node_modules/@maplibre/geojson-vt	6.3.3	ISC	resolved
+web	node_modules/@maplibre/maplibre-gl-style-spec	24.10.0	ISC	resolved
+web	node_modules/@maplibre/maplibre-gl-style-spec/node_modules/@mapbox/unitbezier	1.0.0	BSD-2-Clause	resolved
+web	node_modules/@maplibre/mlt	1.4.0	(MIT OR Apache-2.0)	resolved
+web	node_modules/@maplibre/vt-pbf	4.3.3	MIT	resolved
+web	node_modules/@maplibre/vt-pbf/node_modules/pbf	5.2.1	BSD-3-Clause	resolved
+web	node_modules/@next/env	16.5.0	MIT	resolved
+web	node_modules/@next/safe-image-optimization	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-darwin-arm64	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-darwin-x64	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-freebsd-wasm	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-linux-arm64-gnu	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-linux-arm64-musl	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-linux-riscv64-gnu	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-linux-x64-gnu	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-linux-x64-musl	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-webcontainers-wasm	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-win32-arm64-msvc	0.0.5	MIT	resolved
+web	node_modules/@next/safe-image-optimization-win32-x64-msvc	0.0.5	MIT	resolved
+web	node_modules/@next/swc-darwin-arm64	16.5.0	MIT	resolved
+web	node_modules/@next/swc-darwin-x64	16.5.0	MIT	resolved
+web	node_modules/@next/swc-linux-arm64-gnu	16.5.0	MIT	resolved
+web	node_modules/@next/swc-linux-arm64-musl	16.5.0	MIT	resolved
+web	node_modules/@next/swc-linux-x64-gnu	16.5.0	MIT	resolved
+web	node_modules/@next/swc-linux-x64-musl	16.5.0	MIT	resolved
+web	node_modules/@next/swc-win32-arm64-msvc	16.5.0	MIT	resolved
+web	node_modules/@next/swc-win32-x64-msvc	16.5.0	MIT	resolved
+web	node_modules/@playwright/test	1.65.2	Apache-2.0	direct dev
+web	node_modules/@swc/helpers	0.5.24	Apache-2.0	resolved
+web	node_modules/@tailwindcss/node	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-android-arm64	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-darwin-arm64	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-darwin-x64	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-freebsd-x64	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-linux-arm-gnueabihf	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-linux-arm64-gnu	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-linux-arm64-musl	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-linux-x64-gnu	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-linux-x64-musl	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core	1.11.3	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/runtime	1.11.3	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/wasi-threads	1.2.3	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime	1.2.2	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@tybys/wasm-util	0.10.3	MIT	resolved
+web	node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/tslib	2.8.1	0BSD	resolved
+web	node_modules/@tailwindcss/oxide-win32-arm64-msvc	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/oxide-win32-x64-msvc	4.3.5	MIT	resolved
+web	node_modules/@tailwindcss/postcss	4.3.5	MIT	direct dev
+web	node_modules/@tanstack/query-core	5.108.4	MIT	resolved
+web	node_modules/@tanstack/react-table	8.21.3	MIT	direct
+web	node_modules/@tanstack/table-core	8.21.3	MIT	resolved
+web	node_modules/@types/geojson	7946.0.16	MIT	resolved
+web	node_modules/@types/node	22.20.7	MIT	direct dev
+web	node_modules/@types/react	19.3.3	MIT	direct dev
+web	node_modules/@types/react-dom	19.3.0	MIT	direct dev
+web	node_modules/baseline-browser-mapping	2.11.42	Apache-2.0	resolved
+web	node_modules/caniuse-lite	1.0.30001830	CC-BY-4.0	resolved
+web	node_modules/client-only	0.0.1	MIT	resolved
+web	node_modules/clsx	2.1.1	MIT	direct
+web	node_modules/csstype	3.2.4	MIT	resolved
+web	node_modules/dequal	2.0.3	MIT	resolved
+web	node_modules/detect-libc	2.1.2	Apache-2.0	resolved
+web	node_modules/earcut	3.2.4	ISC	resolved
+web	node_modules/enhanced-resolve	5.27.2	MIT	resolved
+web	node_modules/gl-matrix	3.4.4	MIT	resolved
+web	node_modules/glob-to-regexp	0.4.1	BSD-2-Clause	resolved
+web	node_modules/graceful-fs	4.2.12	BlueOak-1.0.0	resolved
+web	node_modules/jiti	2.7.0	MIT	resolved
+web	node_modules/jose	6.2.19	MIT	direct
+web	node_modules/js-cookie	3.0.8	MIT	resolved
+web	node_modules/json-stringify-pretty-compact	4.0.0	MIT	resolved
+web	node_modules/kdbush	4.1.0	ISC	resolved
+web	node_modules/lightningcss	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-android-arm64	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-darwin-arm64	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-darwin-x64	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-freebsd-x64	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-linux-arm-gnueabihf	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-linux-arm64-gnu	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-linux-arm64-musl	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-linux-x64-gnu	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-linux-x64-musl	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-win32-arm64-msvc	1.33.0	MPL-2.0	resolved
+web	node_modules/lightningcss-win32-x64-msvc	1.33.0	MPL-2.0	resolved
+web	node_modules/lucide-react	1.87.0	ISC	direct
+web	node_modules/magic-string	1.4.5	MIT	resolved
+web	node_modules/maplibre-gl	5.24.1	BSD-3-Clause	direct
+web	node_modules/minimist	1.2.8	MIT	resolved
+web	node_modules/murmurhash-js	1.0.0	MIT	resolved
+web	node_modules/nanoid	3.3.20	MIT	resolved
+web	node_modules/next	16.5.0	MIT	direct
+web	node_modules/next/node_modules/postcss	8.5.23	MIT	resolved
+web	node_modules/pbf	4.0.2	BSD-3-Clause	resolved
+web	node_modules/picocolors	1.1.1	ISC	resolved
+web	node_modules/playwright	1.65.2	Apache-2.0	resolved
+web	node_modules/playwright-core	1.65.2	Apache-2.0	resolved
+web	node_modules/postcss	8.5.34	MIT	resolved
+web	node_modules/potpack	2.1.0	ISC	resolved
+web	node_modules/protocol-buffers-schema	3.6.1	MIT	resolved
+web	node_modules/quickselect	3.0.0	ISC	resolved
+web	node_modules/react	19.3.1	MIT	direct
+web	node_modules/react-dom	19.3.1	MIT	direct
+web	node_modules/resolve-protobuf-schema	2.1.0	MIT	resolved
+web	node_modules/scheduler	0.28.0	MIT	resolved
+web	node_modules/semver	7.8.6	ISC	resolved
+web	node_modules/server-only	0.0.1	MIT	resolved
+web	node_modules/sharp	0.35.6	Apache-2.0	resolved
+web	node_modules/source-map-js	1.3.0	BSD-3-Clause	resolved
+web	node_modules/standardwebhooks	1.4.2	MIT	resolved
+web	node_modules/styled-jsx	5.1.6	MIT	resolved
+web	node_modules/tabbable	6.5.2	MIT	resolved
+web	node_modules/tailwind-merge	3.7.3	MIT	direct
+web	node_modules/tailwindcss	4.3.5	MIT	direct dev
+web	node_modules/tapable	2.3.4	MIT	resolved
+web	node_modules/tinyqueue	3.0.0	ISC	resolved
+web	node_modules/tslib	2.9.1	0BSD	resolved
+web	node_modules/typescript	5.9.3	Apache-2.0	direct dev
+web	node_modules/undici-types	6.21.0	MIT	resolved

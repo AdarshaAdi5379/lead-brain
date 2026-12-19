@@ -3,9 +3,9 @@ from __future__ import annotations
 import logging
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Iterator, Optional
+from typing import Any, Iterator, Optional, Sequence
 
 from src.search.cache import EmbeddingCache, embedding_hash, should_reindex
 from src.search.config import SearchConfig, from_settings
@@ -68,9 +68,22 @@ class SearchService:
         self,
         db_path: Optional[Path] = None,
         config: Optional[SearchConfig] = None,
+        *,
+        database_url: Optional[str] = None,
+        workspace_id: Optional[str] = None,
+        pg_engine: Optional[Any] = None,
+        pg_dimensions: int = 384,
     ):
         self._db_path = Path(db_path) if db_path is not None else None
         self._config = config or from_settings()
+        self._database_url = (database_url or "").strip() or None
+        self._pg_engine = pg_engine
+        self._workspace_id = str(workspace_id).strip() if workspace_id is not None else None
+        self._pg_dimensions = int(pg_dimensions)
+        self._is_postgres = bool(self._database_url or self._pg_engine is not None)
+        if self._is_postgres and not self._workspace_id:
+            raise ValueError("workspace_id is required when using PostgreSQL search storage.")
+        self._pg_repo: Optional[Any] = None
         self._embedder: Optional[Embedder] = None
         self._store: Optional[VectorStore] = None
         self._embedding_cache = EmbeddingCache()
@@ -84,14 +97,86 @@ class SearchService:
     @property
     def embedder(self) -> Embedder:
         if self._embedder is None:
-            self._embedder = get_embedder(self._config)
+            cfg = self._config
+            if self._is_postgres and cfg.hash_dimensions != self._pg_dimensions:
+                cfg = replace(cfg, hash_dimensions=self._pg_dimensions)
+            self._embedder = get_embedder(cfg)
         return self._embedder
 
     @property
     def store(self) -> VectorStore:
         if self._store is None:
-            self._store = get_vector_store(self._config, self._db_path or Path("data/leads.sqlite"))
+            if self._is_postgres:
+                from src.search.pg_vector_store import PgVectorStore
+
+                self._store = PgVectorStore(
+                    self._get_pg_engine(),
+                    self._workspace_id or "",
+                    dimensions=self._pg_dimensions,
+                )
+            else:
+                self._store = get_vector_store(
+                    self._config, self._db_path or Path("data/leads.sqlite")
+                )
         return self._store
+
+    def _get_pg_engine(self) -> Any:
+        if self._pg_engine is None:
+            from src.storage.postgres import create_pg_engine
+
+            if not self._database_url:
+                raise RuntimeError("database_url or pg_engine is required in PostgreSQL mode.")
+            self._pg_engine = create_pg_engine(self._database_url)
+        return self._pg_engine
+
+    def _get_pg_repo(self) -> Any:
+        if self._pg_repo is None:
+            from src.storage.postgres import PostgresLeadRepository
+
+            self._pg_repo = PostgresLeadRepository(self._get_pg_engine())
+        return self._pg_repo
+
+    def _load_intelligence(
+        self,
+        *,
+        lead_ids: Optional[Sequence[int]] = None,
+        run_id: Optional[int] = None,
+    ) -> dict[int, dict[str, Any]]:
+        if self._is_postgres:
+            return self._get_pg_repo().leads_intelligence(
+                self._workspace_id or "",
+                lead_ids=lead_ids,
+                run_id=run_id,
+            )
+        with self._connect() as connection:
+            return search_storage.leads_intelligence(
+                connection,
+                workspace_id=self._workspace_id,
+                lead_ids=list(lead_ids) if lead_ids is not None else None,
+                run_id=run_id,
+            )
+
+    def _get_existing_embedding(self, lead_id: int) -> Optional[dict[str, Any]]:
+        if self._is_postgres:
+            return self.store.get_embedding_row(int(lead_id))  # type: ignore[attr-defined]
+        with self._connect() as connection:
+            return search_storage.get_embedding_row(connection, int(lead_id))
+
+    def _get_existing_embeddings(
+        self, lead_ids: Sequence[int]
+    ) -> dict[int, Optional[dict[str, Any]]]:
+        clean_ids = [int(i) for i in lead_ids]
+        if not clean_ids:
+            return {}
+        if self._is_postgres:
+            getter = getattr(self.store, "get_embedding_rows", None)
+            if getter is not None:
+                rows = getter(clean_ids)
+                return {lid: rows.get(lid) for lid in clean_ids}
+            return {lid: self._get_existing_embedding(lid) for lid in clean_ids}
+        with self._connect() as connection:
+            rows = search_storage.get_embedding_rows(connection, clean_ids)
+            return {lid: rows.get(lid) for lid in clean_ids}
 
     @property
     def embedder_id(self) -> str:
@@ -105,25 +190,19 @@ class SearchService:
         Only documents whose content (or embedding backend) changed are
         re-embedded; unchanged leads are skipped without any embedding work.
         """
-        with self._connect() as connection:
-            intelligence = search_storage.leads_intelligence(connection, run_id=int(run_id))
+        intelligence = self._load_intelligence(run_id=int(run_id))
         if not intelligence:
             return IndexStats(total=0, indexed=0, skipped=0)
 
-        with self._connect() as connection:
-            existing = {
-                lead_id: search_storage.get_embedding_row(connection, lead_id)
-                for lead_id in intelligence
-            }
+        existing = self._get_existing_embeddings(list(intelligence))
         return self._index_documents(intelligence, existing)
 
     def index_lead(self, lead_id: int) -> bool:
         """Index (or refresh) one lead. Returns True when it was (re)embedded."""
-        with self._connect() as connection:
-            intel = search_storage.lead_intelligence(connection, int(lead_id))
-            if intel is None:
-                return self.delete_lead(int(lead_id))
-            existing_row = search_storage.get_embedding_row(connection, int(lead_id))
+        intel = self._load_intelligence(lead_ids=[int(lead_id)]).get(int(lead_id))
+        if intel is None:
+            return self.delete_lead(int(lead_id))
+        existing_row = self._get_existing_embedding(int(lead_id))
         stats = self._index_documents({int(lead_id): intel}, {int(lead_id): existing_row})
         return stats.indexed > 0
 
@@ -133,13 +212,18 @@ class SearchService:
 
     def delete_lead(self, lead_id: int) -> bool:
         """Remove a lead from the index. True when it was indexed."""
+        if self._workspace_id and not self._is_postgres and not self._load_intelligence(lead_ids=[lead_id]):
+            return False
         return self.store.delete(int(lead_id))
 
     def rebuild_index(self) -> IndexStats:
-        """Drop the whole index and rebuild every lead (embedder-aware)."""
-        self.store.clear()
-        with self._connect() as connection:
-            intelligence = search_storage.leads_intelligence(connection)
+        """Rebuild every lead without dropping the working PostgreSQL index."""
+        if self._is_postgres:
+            from src.services.refresh import refresh_workspace
+            return refresh_workspace(self, refresh_scores=False)
+        if not self._workspace_id:
+            self.store.clear()
+        intelligence = self._load_intelligence()
         return self._index_documents(intelligence, {})
 
     # -- search ---------------------------------------------------------------
@@ -179,17 +263,19 @@ class SearchService:
         top_ids = sorted(
             relevance, key=lambda lead_id: (-relevance[lead_id], lead_id)
         )[:candidate_window]
-        return self._build_results(top_ids, relevance, limit=validated.top_k)
+        return self._build_results(
+            top_ids, relevance, limit=validated.top_k, offset=validated.offset
+        )
 
     def similar(self, lead_id: int, top_k: int = 10) -> list[SearchResult]:
         """Top similar leads (excludes the lead itself). Uses the stored vector."""
-        with self._connect() as connection:
-            row = search_storage.get_embedding_row(connection, int(lead_id))
+        if self._workspace_id and not self._is_postgres and not self._load_intelligence(lead_ids=[lead_id]):
+            return []
+        row = self._get_existing_embedding(int(lead_id))
         if row is None:
             if not self.index_lead(int(lead_id)):
                 raise SearchError(f"Lead {lead_id} is not indexed")
-            with self._connect() as connection:
-                row = search_storage.get_embedding_row(connection, int(lead_id))
+            row = self._get_existing_embedding(int(lead_id))
         if row is None or not row.get("embedding"):
             raise SearchError(f"Lead {lead_id} has no embedding")
 
@@ -210,8 +296,7 @@ class SearchService:
 
     def context_for_lead(self, lead_id: int) -> Optional[dict[str, Any]]:
         """Structured AI context for one lead (see src/search/summarizer.py)."""
-        with self._connect() as connection:
-            intel = search_storage.lead_intelligence(connection, int(lead_id))
+        intel = self._load_intelligence(lead_ids=[int(lead_id)]).get(int(lead_id))
         return build_context(intel) if intel else None
 
     def context_text_for_lead(self, lead_id: int) -> Optional[str]:
@@ -292,10 +377,37 @@ class SearchService:
     ) -> dict[int, float]:
         if not query_tokens:
             return {}
+        if self._is_postgres:
+            return self.store.search_keyword(text, query_tokens, where=where)  # type: ignore[attr-defined]
         from src.search.vector_store import metadata_matches
 
         with self._connect() as connection:
-            rows = search_storage.all_embedding_rows(connection)
+            fts_rows = search_storage.search_fts(connection, query_tokens)
+            if fts_rows is None:
+                rows = search_storage.all_embedding_rows(connection)
+            else:
+                rows = []
+        if fts_rows is not None:
+            matched: list[tuple[int, float, str]] = [
+                (
+                    int(row["lead_id"]),
+                    float(row.get("bm25_score") or 0.0),
+                    str(row.get("document_text") or ""),
+                )
+                for row in fts_rows
+                if metadata_matches(row.get("metadata") or {}, where)
+            ]
+            if not matched:
+                return {}
+            max_bm25 = max(item[1] for item in matched)
+            scores: dict[int, float] = {}
+            for lead_id, raw_bm25, doc_text in matched:
+                bm25_norm = (raw_bm25 / max_bm25) if max_bm25 > 0.0 else 0.0
+                kw = keyword_score(query_tokens, doc_text)
+                scores[lead_id] = (
+                    0.5 * kw + 0.5 * bm25_norm if kw > 0.0 else 0.25 * bm25_norm
+                )
+            return scores
         scores: dict[int, float] = {}
         for row in rows:
             if not metadata_matches(row.get("metadata") or {}, where):
@@ -310,13 +422,11 @@ class SearchService:
         lead_ids: list[int],
         relevance: dict[int, float],
         limit: Optional[int] = None,
+        offset: int = 0,
     ) -> list[SearchResult]:
         if not lead_ids:
             return []
-        with self._connect() as connection:
-            intelligence = search_storage.leads_intelligence(
-                connection, lead_ids=lead_ids
-            )
+        intelligence = self._load_intelligence(lead_ids=lead_ids)
         results: list[dict[str, Any]] = []
         for lead_id in lead_ids:
             intel = intelligence.get(lead_id)
@@ -379,4 +489,6 @@ class SearchService:
                 }
             )
         ordered = sort_results(results, self._config)
-        return [SearchResult(**item) for item in ordered][: limit]
+        start = max(0, int(offset))
+        end = start + limit if limit is not None else None
+        return [SearchResult(**item) for item in ordered][start:end]

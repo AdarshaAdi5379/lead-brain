@@ -1,0 +1,26 @@
+# Optional private search service. No published port or access to backend data.
+services:
+  searxng:
+    image: searxng/searxng@sha256:2c7656ab9a5f6d50783c9345174d126c070de859ac784045b603b90db7effcd0
+    networks: [worker_outbound]
+    restart: unless-stopped
+    mem_limit: 384m
+    cpus: 1
+    environment:
+      GRANIAN_WORKERS: "1"
+    volumes:
+      - ./deploy/searxng-settings.yml:/usr/local/searxng/settings.template.yml:ro
+    tmpfs:
+      - /etc/searxng
+      - /var/cache/searxng
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+  worker:
+    environment:
+      ENRICHMENT_SEARXNG_URL: http://searxng:8080
+      ENRICHMENT_JINA_READER: "${ENRICHMENT_JINA_READER:-1}"
+    depends_on:
+      searxng: {condition: service_healthy}

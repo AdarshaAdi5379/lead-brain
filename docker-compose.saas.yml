@@ -1,0 +1,245 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-leadbrain}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-leadbrain_dev_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-leadbrain}
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks: [backend]
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-leadbrain} -d ${POSTGRES_DB:-leadbrain}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: valkey/valkey:8.1-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    command: [valkey-server, --appendonly, "yes", --aof-load-truncated, "no"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks: [backend]
+    volumes:
+      - valkey_data:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    networks: [backend]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-leadbrain}:${POSTGRES_PASSWORD:-leadbrain_dev_change_me}@postgres:5432/${POSTGRES_DB:-leadbrain}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    networks: [backend, web_api, app_outbound]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-staging}
+      LOG_FORMAT_JSON: ${LOG_FORMAT_JSON:-1}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-leadbrain}:${POSTGRES_PASSWORD:-leadbrain_dev_change_me}@postgres:5432/${POSTGRES_DB:-leadbrain}
+      REDIS_URL: redis://redis:6379/0
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:3000}
+      API_TRUST_PROXY_HEADERS: ${API_TRUST_PROXY_HEADERS:-1}
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-replace-with-at-least-32-character-secret}
+      ARTIFACT_STORE_BACKEND: ${ARTIFACT_STORE_BACKEND:-local}
+      ARTIFACT_S3_BUCKET: ${ARTIFACT_S3_BUCKET:-}
+      ARTIFACT_S3_ENDPOINT_URL: ${ARTIFACT_S3_ENDPOINT_URL:-}
+      ARTIFACT_S3_ACCESS_KEY_ID: ${ARTIFACT_S3_ACCESS_KEY_ID:-}
+      ARTIFACT_S3_SECRET_ACCESS_KEY: ${ARTIFACT_S3_SECRET_ACCESS_KEY:-}
+      ARTIFACT_SIGNING_SECRET: ${ARTIFACT_SIGNING_SECRET:-}
+      BILLING_WEBHOOK_SECRET: ${BILLING_WEBHOOK_SECRET:-replace-webhook-secret}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  worker:
+    networks: [backend, app_outbound]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.worker
+    restart: unless-stopped
+    shm_size: "1gb"
+    mem_limit: "2g"
+    pids_limit: 256
+    cpus: 2
+    volumes:
+      - crawler_rpc:/run/crawler
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-staging}
+      LOG_FORMAT_JSON: ${LOG_FORMAT_JSON:-1}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-leadbrain}:${POSTGRES_PASSWORD:-leadbrain_dev_change_me}@postgres:5432/${POSTGRES_DB:-leadbrain}
+      REDIS_URL: redis://redis:6379/0
+      WORKER_BROWSER_CONCURRENCY: ${WORKER_BROWSER_CONCURRENCY:-2}
+      CRAWLER_ENGINE: isolated
+      CRAWLER_RPC_SOCKET: /run/crawler/crawler.sock
+      CRAWLER_INTERNAL_TOKEN: ${CRAWLER_INTERNAL_TOKEN:?Set a random crawler RPC token of at least 32 characters}
+      WORKER_BULK_LLM_MODEL: ${WORKER_BULK_LLM_MODEL:-openrouter/free}
+      WORKER_MAX_JOB_LLM_COST_USD: ${WORKER_MAX_JOB_LLM_COST_USD:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ARTIFACT_STORE_BACKEND: ${ARTIFACT_STORE_BACKEND:-local}
+      ARTIFACT_S3_BUCKET: ${ARTIFACT_S3_BUCKET:-}
+      ARTIFACT_S3_ENDPOINT_URL: ${ARTIFACT_S3_ENDPOINT_URL:-}
+      ARTIFACT_S3_ACCESS_KEY_ID: ${ARTIFACT_S3_ACCESS_KEY_ID:-}
+      ARTIFACT_S3_SECRET_ACCESS_KEY: ${ARTIFACT_S3_SECRET_ACCESS_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      crawler:
+        condition: service_healthy
+
+  egress:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.egress
+    restart: unless-stopped
+    stop_grace_period: 10s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    environment:
+      CRAWLER_NETWORK_MODE: ${CRAWLER_NETWORK_MODE:-built_in_egress}
+      CRAWLER_EGRESS_SOCKET: /run/egress/gateway.sock
+      CRAWLER_EGRESS_CONTROL_SOCKET: /run/egress/control.sock
+      CRAWLER_EGRESS_MAX_CONNECTIONS: ${CRAWLER_EGRESS_MAX_CONNECTIONS:-64}
+      CRAWLER_EGRESS_MAX_HOST_CONNECTIONS: ${CRAWLER_EGRESS_MAX_HOST_CONNECTIONS:-8}
+      CRAWLER_EGRESS_HEADER_TIMEOUT_S: ${CRAWLER_EGRESS_HEADER_TIMEOUT_S:-5}
+      CRAWLER_EGRESS_CONNECT_TIMEOUT_S: ${CRAWLER_EGRESS_CONNECT_TIMEOUT_S:-5}
+      CRAWLER_EGRESS_IDLE_TIMEOUT_S: ${CRAWLER_EGRESS_IDLE_TIMEOUT_S:-15}
+      CRAWLER_EGRESS_CONNECTION_TIMEOUT_S: ${CRAWLER_EGRESS_CONNECTION_TIMEOUT_S:-60}
+      CRAWLER_EGRESS_MAX_CONNECTION_BYTES: ${CRAWLER_EGRESS_MAX_CONNECTION_BYTES:-4000000}
+      CRAWLER_EGRESS_MAX_AGGREGATE_BYTES: ${CRAWLER_EGRESS_MAX_AGGREGATE_BYTES:-536870912}
+      CRAWLER_EGRESS_POOL_MAX_IDLE: ${CRAWLER_EGRESS_POOL_MAX_IDLE:-16}
+      CRAWLER_EGRESS_POOL_MAX_PER_HOST: ${CRAWLER_EGRESS_POOL_MAX_PER_HOST:-2}
+      CRAWLER_EGRESS_POOL_IDLE_TTL_S: ${CRAWLER_EGRESS_POOL_IDLE_TTL_S:-10}
+      CRAWLER_UPSTREAM_PROXY_URL: ${CRAWLER_UPSTREAM_PROXY_URL:-}
+      CRAWLER_UPSTREAM_PROXY_USERNAME: ${CRAWLER_UPSTREAM_PROXY_USERNAME:-}
+      CRAWLER_UPSTREAM_PROXY_PASSWORD: ${CRAWLER_UPSTREAM_PROXY_PASSWORD:-}
+      CRAWLER_UPSTREAM_PROXY_POLICY: ${CRAWLER_UPSTREAM_PROXY_POLICY:-disabled}
+      CRAWLER_UPSTREAM_PROXY_ACKNOWLEDGED: ${CRAWLER_UPSTREAM_PROXY_ACKNOWLEDGED:-0}
+    volumes:
+      - egress_socket:/run/egress
+    networks: [crawler_outbound]
+
+  crawler:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.crawler
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./deploy/security/chromium-seccomp-v1.json
+    init: true
+    pids_limit: ${CRAWLER_PIDS_LIMIT:-256}
+    mem_limit: ${CRAWLER_MEM_LIMIT:-1536m}
+    cpus: ${CRAWLER_CPU_LIMIT:-1.5}
+    shm_size: 512m
+    tmpfs: ["/tmp:rw,nosuid,size=256m"]
+    volumes:
+      - egress_socket:/run/egress
+      - crawler_rpc:/run/crawler
+    environment:
+      CRAWLER_INTERNAL_TOKEN: ${CRAWLER_INTERNAL_TOKEN:?Set a random crawler RPC token of at least 32 characters}
+      CRAWLER_EGRESS_MODE: isolated
+      CRAWLER_SERVICE_ENGINE: ${CRAWLER_SERVICE_ENGINE:-legacy}
+      CRAWLER_EGRESS_PROXY: http://127.0.0.1:8888
+      CRAWLER_EGRESS_SOCKET: /run/egress/gateway.sock
+      CRAWLER_EGRESS_CONTROL_SOCKET: /run/egress/control.sock
+      CRAWLER_RPC_SOCKET: /run/crawler/crawler.sock
+      CRAWLER_TRANSIENT_MAX_RETRIES: ${CRAWLER_TRANSIENT_MAX_RETRIES:-2}
+      CRAWLER_HOST_MIN_INTERVAL_S: ${CRAWLER_HOST_MIN_INTERVAL_S:-0}
+      CRAWLER_CIRCUIT_BREAKER_THRESHOLD: ${CRAWLER_CIRCUIT_BREAKER_THRESHOLD:-5}
+      CRAWLER_MAX_SCREENSHOT_BYTES: ${CRAWLER_MAX_SCREENSHOT_BYTES:-3000000}
+      CRAWLER_BROWSER_CONCURRENCY: ${CRAWLER_BROWSER_CONCURRENCY:-2}
+      CRAWLER_MAX_RESPONSE_BYTES: ${CRAWLER_MAX_RESPONSE_BYTES:-4000000}
+      CRAWLER_MAX_DECOMPRESSED_BYTES: ${CRAWLER_MAX_DECOMPRESSED_BYTES:-4000000}
+      CRAWLER_MAX_NAVIGATION_BYTES: ${CRAWLER_MAX_NAVIGATION_BYTES:-16000000}
+      CRAWLER_MAX_HTML_CHARS: ${CRAWLER_MAX_HTML_CHARS:-800000}
+      CRAWLER_BROWSER_LIFETIME_S: ${CRAWLER_BROWSER_LIFETIME_S:-3600}
+      CRAWLER_MAX_LIFETIME_TRANSFER_BYTES: ${CRAWLER_MAX_LIFETIME_TRANSFER_BYTES:-64000000}
+      CRAWLER_MAX_SCREENSHOT_WIDTH: ${CRAWLER_MAX_SCREENSHOT_WIDTH:-1920}
+      CRAWLER_MAX_SCREENSHOT_HEIGHT: ${CRAWLER_MAX_SCREENSHOT_HEIGHT:-12000}
+      CRAWLER_REQUEST_TIMEOUT_S: ${CRAWLER_REQUEST_TIMEOUT_S:-45}
+      CRAWLER_CONNECT_TIMEOUT_S: ${CRAWLER_CONNECT_TIMEOUT_S:-5}
+      CRAWLER_READ_TIMEOUT_S: ${CRAWLER_READ_TIMEOUT_S:-10}
+      CRAWLER_MAX_REDIRECTS: ${CRAWLER_MAX_REDIRECTS:-8}
+    depends_on:
+      egress:
+        condition: service_healthy
+
+  web:
+    networks: [web_api, web_outbound]
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      BACKEND_API_URL: http://api:8000
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-replace-with-at-least-32-character-secret}
+      NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY:-}
+      CLERK_SECRET_KEY: ${CLERK_SECRET_KEY:-}
+      ALLOW_DEV_PASSWORDLESS_LOGIN: ${ALLOW_DEV_PASSWORDLESS_LOGIN:-0}
+      NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN:-}
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pg_data:
+  valkey_data:
+  egress_socket:
+  crawler_rpc:
+
+networks:
+  backend:
+    internal: true
+  web_api:
+    internal: true
+  app_outbound: {}
+  web_outbound: {}
+  crawler_outbound: {}

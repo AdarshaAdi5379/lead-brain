@@ -131,9 +131,9 @@ def _document_text(lead_id: int, lead: dict[str, Any], intel: dict[str, Any]) ->
         if part
     ]
     if not phone:
-        contact_parts.append("no phone")
+        contact_parts.append("no phone recorded (unknown)")
     if not email:
-        contact_parts.append("no email")
+        contact_parts.append("no email recorded (unknown)")
     if contact_parts:
         sections.append("CONTACT: " + " | ".join(contact_parts))
 

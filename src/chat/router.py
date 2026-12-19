@@ -75,6 +75,11 @@ class RouteHints:
         return RouteHints()
 
 
+def is_total_lead_count(query: str) -> bool:
+    """Recognize only unqualified count questions; filtered counts need SQL filters."""
+    return bool(re.fullmatch(r"\s*(?:how many leads(?: do (?:i|we) have)?|(?:count|total) leads)\s*\??\s*", query or "", re.IGNORECASE))
+
+
 def route_query(query: str, hints: Optional[RouteHints] = None) -> IntentRoute:
     """Classify a natural-language question into an intent + parameters."""
     hints = hints or RouteHints.empty()

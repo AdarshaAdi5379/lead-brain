@@ -41,6 +41,10 @@ class ProviderError(RuntimeError):
     location, upstream unavailability, invalid credentials)."""
 
 
+class OverpassUnavailable(ProviderError):
+    """Geocoding succeeded but no configured source supplied a usable response."""
+
+
 class DiscoveryProvider(ABC):
     """Interface implemented by every lead-discovery source."""
 
@@ -118,6 +122,8 @@ def available_providers() -> list[str]:
 def _register_builtins() -> None:
     if "osm" not in _registry.names():
         _register("osm", "src.discovery.osm", "OpenStreetMapProvider")
+    if "overture" not in _registry.names():
+        _register("overture", "src.discovery.overture", "OvertureProvider")
     if "google" not in _registry.names():
         _register("google", "src.discovery.google", "GooglePlacesProvider")
 

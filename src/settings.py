@@ -8,10 +8,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = PROJECT_ROOT / "data"
 DB_PATH = DATA_DIR / "leads.sqlite"
 
-# LLM provider (Phase 16 — OpenRouter). Active default provider for all LLM
-# calls (extraction + optional visual summarizer). OpenAI-compatible base URL;
-# the free router (`openrouter/free`) is the default model. Legacy OPENAI_*
-# variables remain honored only as backward-compatible overrides.
+# LLM provider (Phase 16 — OpenRouter, plus optional free OpenAI-compatible
+# providers: groq, cerebras, gemini, ollama). OpenRouter + `openrouter/free`
+# remain the active default. Setting LLM_OLLAMA_FALLBACK=1 enables automatic
+# local Ollama fallback when OpenRouter returns 429/5xx.
+LLM_PROVIDER: str = os.environ.get("LLM_PROVIDER", "none").strip().lower()
+LLM_OLLAMA_FALLBACK: bool = os.environ.get("LLM_OLLAMA_FALLBACK", "").strip().lower() in {"1", "true", "yes", "on"}
+OLLAMA_BASE_URL: str = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1").rstrip("/")
+OLLAMA_MODEL: str = os.environ.get("OLLAMA_MODEL", "").strip() or "qwen2.5:7b-instruct"
 OPENROUTER_API_KEY: Optional[str] = os.environ.get("OPENROUTER_API_KEY", "").strip() or None
 OPENROUTER_BASE_URL: str = os.environ.get(
     "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
@@ -27,7 +31,7 @@ CRM_WORKBOOK_PATH: Path = DATA_DIR / "lead_crm.xlsx"
 
 # OpenStreetMap-based discovery (Phase 9 — default provider, no API keys)
 OSM_USER_AGENT: str = os.environ.get(
-    "OSM_USER_AGENT", "lead-brain/1.0 (local lead finder; contact: leadfinder@localhost)"
+    "OSM_USER_AGENT", "Lead-Brain/1.0 (self-hosted business discovery)"
 )
 OVERPASS_API_URL: str = os.environ.get("OVERPASS_API_URL", "https://overpass-api.de/api/interpreter")
 OVERPASS_FALLBACK_URLS: list[str] = [
@@ -57,6 +61,10 @@ ENRICHMENT_MAX_FETCH_BYTES: int = int(os.environ.get("ENRICHMENT_MAX_FETCH_BYTES
 ENRICHMENT_CACHE_TTL_DAYS: int = int(os.environ.get("ENRICHMENT_CACHE_TTL_DAYS", "30"))
 ENRICHMENT_USER_AGENT: str = os.environ.get("ENRICHMENT_USER_AGENT", "") or OSM_USER_AGENT
 ENRICHMENT_SEARCH_URL: str = os.environ.get("ENRICHMENT_SEARCH_URL", "https://html.duckduckgo.com/html/")
+ENRICHMENT_SEARCH_BACKEND: str = os.environ.get("ENRICHMENT_SEARCH_BACKEND", "auto").strip().lower()
+ENRICHMENT_EXA_MCP: bool = os.environ.get("ENRICHMENT_EXA_MCP", "0").lower() in {"1", "true", "yes", "on"}
+ENRICHMENT_JINA_READER: bool = os.environ.get("ENRICHMENT_JINA_READER", "0").lower() in {"1", "true", "yes", "on"}
+ENRICHMENT_SEARXNG_URL: str = os.environ.get("SEARXNG_URL", os.environ.get("ENRICHMENT_SEARXNG_URL", "")).strip().rstrip("/")
 ENRICHMENT_SEARCH_TIMEOUT_S: float = float(os.environ.get("ENRICHMENT_SEARCH_TIMEOUT_S", "12"))
 
 # Google Places API (Phase 8 — Lead Discovery) [deprecated provider]
@@ -70,6 +78,14 @@ NOMINATIM_REVERSE_URL: str = os.environ.get(
 
 # Fallback radius (metres) when a location geocodes to a point but not a bbox.
 OVERPASS_RADIUS: int = int(os.environ.get("OVERPASS_RADIUS", "10000"))
+
+# Overture Maps Places (Phase S4 — free open GeoParquet dataset via DuckDB).
+OVERTURE_RELEASE: str = os.environ.get("OVERTURE_RELEASE", "2026-11-18.0").strip()
+OVERTURE_PLACES_PARQUET_PATH: str = os.environ.get(
+    "OVERTURE_PLACES_PARQUET_PATH",
+    f"s3://overturemaps-us-west-2/release/{OVERTURE_RELEASE}/theme=places/type=place/*",
+).strip()
+OVERTURE_MIN_CONFIDENCE: float = float(os.environ.get("OVERTURE_MIN_CONFIDENCE", "0.5"))
 
 # Politeness / resilience tunables (free public endpoints throttle heavily).
 OVERPASS_DELAY_SECONDS: float = float(os.environ.get("OVERPASS_DELAY_SECONDS", "1.0"))
@@ -90,7 +106,28 @@ DISCOVERY_POI_CACHE_TTL_HOURS: float = float(
     os.environ.get("DISCOVERY_POI_CACHE_TTL_HOURS", str(24 * 7))
 )
 
-# Focused multi-page website crawl (Phase 10). All overridable via env.
+# Focused multi-page website crawl (Phase 10 / S2). All overridable via env.
+# Browser automation engine: "auto" (prefer patchright stealth, fallback to playwright),
+# "patchright", or "playwright".
+BROWSER_ENGINE: str = os.environ.get("BROWSER_ENGINE", "auto").strip().lower()
+# Bounded stdlib HTTP pass for static pages before Chromium fallback.
+HTTP_FAST_PATH_ENABLED: bool = os.environ.get("HTTP_FAST_PATH_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+CRAWLER_MAX_RESPONSE_BYTES: int = int(os.environ.get("CRAWLER_MAX_RESPONSE_BYTES", "4000000"))
+CRAWLER_MAX_DECOMPRESSED_BYTES: int = int(os.environ.get("CRAWLER_MAX_DECOMPRESSED_BYTES", "4000000"))
+CRAWLER_MAX_HTML_CHARS: int = int(os.environ.get("CRAWLER_MAX_HTML_CHARS", "800000"))
+CRAWLER_REQUEST_TIMEOUT_S: float = float(os.environ.get("CRAWLER_REQUEST_TIMEOUT_S", "45"))
+CRAWLER_CONNECT_TIMEOUT_S: float = float(os.environ.get("CRAWLER_CONNECT_TIMEOUT_S", "5"))
+CRAWLER_READ_TIMEOUT_S: float = float(os.environ.get("CRAWLER_READ_TIMEOUT_S", "10"))
+CRAWLER_MAX_REDIRECTS: int = int(os.environ.get("CRAWLER_MAX_REDIRECTS", "8"))
+# Built-in self-hosted proxy & bounded transient recovery (Phase 6).
+CRAWLER_NETWORK_MODE: str = os.environ.get("CRAWLER_NETWORK_MODE", "built_in_egress").strip().lower()
+CRAWLER_TRANSIENT_MAX_RETRIES: int = int(os.environ.get("CRAWLER_TRANSIENT_MAX_RETRIES", "2"))
+CRAWLER_RETRY_BACKOFF_BASE_S: float = float(os.environ.get("CRAWLER_RETRY_BACKOFF_BASE_S", "0.25"))
+CRAWLER_RETRY_BACKOFF_MAX_S: float = float(os.environ.get("CRAWLER_RETRY_BACKOFF_MAX_S", "4.0"))
+CRAWLER_MAX_RETRY_AFTER_S: float = float(os.environ.get("CRAWLER_MAX_RETRY_AFTER_S", "10.0"))
+CRAWLER_HOST_MIN_INTERVAL_S: float = float(os.environ.get("CRAWLER_HOST_MIN_INTERVAL_S", "0.0"))
+CRAWLER_CIRCUIT_BREAKER_THRESHOLD: int = int(os.environ.get("CRAWLER_CIRCUIT_BREAKER_THRESHOLD", "5"))
+CRAWLER_CIRCUIT_BREAKER_RESET_S: float = float(os.environ.get("CRAWLER_CIRCUIT_BREAKER_RESET_S", "30.0"))
 # Maximum pages visited per site, including the homepage.
 MAX_CRAWL_PAGES: int = int(os.environ.get("MAX_CRAWL_PAGES", "5"))
 # Crawler never recurses; depth is kept for clarity + future guard rails.
@@ -101,6 +138,13 @@ MAX_PAGE_CHARACTERS: int = int(os.environ.get("MAX_PAGE_CHARACTERS", "2000"))
 # pages are skipped on later runs without re-fetching or re-sending to the LLM.
 CRAWL_CACHE_DIR: Path = PROJECT_ROOT / os.environ.get("CRAWL_CACHE_DIR", "data/crawl_cache")
 CRAWL_CACHE_FILE: str = os.environ.get("CRAWL_CACHE_FILE", "pages.json")
+# Adaptive multi-engine routing & cache freshness (Phase 7; opt-in by default).
+CRAWLER_ADAPTIVE_ENABLED: bool = os.environ.get("CRAWLER_ADAPTIVE_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+CRAWLER_PROFILE: str = os.environ.get("CRAWLER_PROFILE", "balanced").strip().lower() or "balanced"
+CRAWL_CACHE_FRESHNESS_SECONDS: float = float(os.environ.get("CRAWL_CACHE_FRESHNESS_SECONDS", "86400"))
+CRAWL_CACHE_CONDITIONAL_REQUESTS: bool = os.environ.get("CRAWL_CACHE_CONDITIONAL_REQUESTS", "1").strip().lower() in {"1", "true", "yes", "on"}
+CRAWLER_DETERMINISTIC_INTERACTION: bool = os.environ.get("CRAWLER_DETERMINISTIC_INTERACTION", "1").strip().lower() in {"1", "true", "yes", "on"}
+CRAWLER_ADAPTIVE_AGENT_ESCALATION: bool = os.environ.get("CRAWLER_ADAPTIVE_AGENT_ESCALATION", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 # Website technology fingerprinting (Phase 11). Deterministic, offline engine.
 # Minimum confidence for a technology to be reported at all.
@@ -145,9 +189,10 @@ VISUAL_LLM_MODEL: str = os.environ.get("OPENAI_VISION_MODEL", "").strip() or "op
 # SEARCH_VECTOR_STORE = "auto").
 # Master switch: when off, the pipeline never indexes and search is unavailable.
 SEARCH_ENABLED: bool = os.environ.get("SEARCH_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
-# Embedder backend: "auto" (sentence-transformers if importable, else hash),
-# "hash" (pure stdlib, always works), "sentence" (requires the optional package).
-SEARCH_EMBEDDER: str = os.environ.get("SEARCH_EMBEDDER", "auto").strip().lower()
+# Embedder backend: "auto" (fastembed / sentence-transformers if cached/importable,
+# else hash), "hash" (pure stdlib, always works), "fastembed" (ONNX CPU), or
+# "sentence" (requires sentence-transformers).
+SEARCH_EMBEDDER: str = os.environ.get("SEARCH_EMBEDDER", "hash").strip().lower()
 SEARCH_EMBEDDING_MODEL: str = os.environ.get("SEARCH_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
 SEARCH_EMBEDDING_MODEL_FALLBACK: str = os.environ.get(
     "SEARCH_EMBEDDING_MODEL_FALLBACK", "bge-small-en-v1.5"
@@ -155,8 +200,9 @@ SEARCH_EMBEDDING_MODEL_FALLBACK: str = os.environ.get(
 SEARCH_EMBEDDING_DEVICE: str = os.environ.get("SEARCH_EMBEDDING_DEVICE", "cpu")
 # Feature-space size for the deterministic hashing embedder.
 SEARCH_HASH_DIMENSIONS: int = int(os.environ.get("SEARCH_HASH_DIMENSIONS", "512"))
-# Vector store backend: "auto" (chromadb if importable, else sqlite),
-# "sqlite" (pure stdlib, default), "chroma" (requires the optional package).
+# Vector store backend: "auto" (sqlite_vec or chromadb if available, else sqlite),
+# "sqlite" (pure stdlib, default), "sqlite_vec" (sqlite-vec extension),
+# "chroma" (requires chromadb).
 SEARCH_VECTOR_STORE: str = os.environ.get("SEARCH_VECTOR_STORE", "auto").strip().lower()
 SEARCH_CHROMA_DIR: Path = PROJECT_ROOT / os.environ.get("SEARCH_CHROMA_DIR", "data/chroma")
 # Batch size for embedding generation (both backends).
@@ -182,7 +228,7 @@ CHAT_ENABLED: bool = os.environ.get("CHAT_ENABLED", "1").strip().lower() in {"1"
 # Synthesis backend: "auto" (probe local Ollama then local OpenAI-compatible
 # server), "ollama", "openai" (OpenAI-compatible /v1/chat/completions), "none"
 # (retrieval summary mode only, no synthesis).
-CHAT_LLM_BACKEND: str = os.environ.get("CHAT_LLM_BACKEND", "auto").strip().lower()
+CHAT_LLM_BACKEND: str = os.environ.get("CHAT_LLM_BACKEND", "none").strip().lower()
 CHAT_OLLAMA_BASE_URL: str = os.environ.get("CHAT_OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 CHAT_OLLAMA_MODEL: str = os.environ.get("CHAT_OLLAMA_MODEL", "llama3.2")
 # OpenAI-compatible endpoint (covers llama.cpp server, LM Studio, ...). The API
@@ -205,3 +251,14 @@ CHAT_MAX_HISTORY: int = int(os.environ.get("CHAT_MAX_HISTORY", "10"))
 CHAT_PERSIST_SESSIONS: bool = os.environ.get("CHAT_PERSIST_SESSIONS", "1").strip().lower() in {"1", "true", "yes", "on"}
 # Default number of leads retrieved per question.
 CHAT_TOP_K: int = int(os.environ.get("CHAT_TOP_K", "15"))
+
+# Multi-tenant SaaS database, worker queue & artifact store settings (Phases M1-M4).
+# When DATABASE_URL is unset, the local CLI/dashboard continues using SQLite.
+DATABASE_URL: Optional[str] = os.environ.get("DATABASE_URL", "").strip() or None
+PGVECTOR_DIMENSIONS: int = int(os.environ.get("PGVECTOR_DIMENSIONS", "384"))
+DEFAULT_WORKSPACE_SLUG: str = os.environ.get("DEFAULT_WORKSPACE_SLUG", "default").strip() or "default"
+REDIS_URL: Optional[str] = os.environ.get("REDIS_URL", "").strip() or None
+ARQ_QUEUE_NAME: str = os.environ.get("ARQ_QUEUE_NAME", "lead:queue").strip() or "lead:queue"
+WORKER_BROWSER_CONCURRENCY: int = max(
+    1, int(os.environ.get("WORKER_BROWSER_CONCURRENCY", "2"))
+)

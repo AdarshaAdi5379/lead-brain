@@ -1,0 +1,15 @@
+beautifulsoup4>=4.12
+python-dotenv>=1.0
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+pgvector>=0.3
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pyjwt[crypto]>=2.9
+arq>=0.26
+redis>=5.0
+boto3>=1.35
+sentry-sdk[fastapi]>=2.14
+pypdf==7.3.1
+lxml>=5.2

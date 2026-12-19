@@ -59,6 +59,7 @@ def replace_audit(
     lead_id: int,
     site: dict[str, Any],
     pages: list[dict[str, Any]],
+    *, commit: bool = True,
 ) -> int:
     """Deterministically store one audit per lead (delete-then-insert).
 
@@ -191,7 +192,8 @@ def replace_audit(
             },
         )
 
-    connection.commit()
+    if commit:
+        connection.commit()
     return audit_id
 
 

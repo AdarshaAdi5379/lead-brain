@@ -1,0 +1,5 @@
+# Optional isolated image only. Existing validated browser versions are retained.
+crawl4ai==0.9.6
+brotli==1.2.1
+patchright==1.64.4
+playwright==1.65.3

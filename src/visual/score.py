@@ -72,7 +72,10 @@ def score_page(signals: list[VisualSignal], config: VisualConfig) -> tuple[int, 
             if signal.name in members
         )
         subscores[quality] = _clamp(100 + member_points)
-    return _clamp(100 + weighted_points(signals)), subscores
+    score = _clamp(100 + weighted_points(signals))
+    if any(signal.name == SIGNAL_SPARSE for signal in signals):
+        score = min(score, config.sparse_excellent_cap)
+    return score, subscores
 
 
 def score_site(pages: list[VisualPageReport], config: VisualConfig) -> int:

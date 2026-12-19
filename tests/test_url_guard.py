@@ -103,6 +103,15 @@ class TestRouteRequestAllowed(unittest.TestCase):
         self.assertFalse(_route_request_allowed("http://192.168.1.20/img.png", cache))
         self.assertFalse(_route_request_allowed("http://169.254.169.254/", cache))
 
+    def test_successful_dns_result_is_not_cached_across_requests(self) -> None:
+        from unittest.mock import patch
+
+        decisions = ["https://example.com", UnsafeUrlError("Unsafe URL: private")]
+        with patch("src.scraping.browser_fetch.validate_public_http_url", side_effect=decisions):
+            cache: dict[str, bool] = {}
+            self.assertTrue(_route_request_allowed("https://example.com", cache))
+            self.assertFalse(_route_request_allowed("https://example.com", cache))
+
 
 class TestPlaywrightFetchBoundary(unittest.TestCase):
     """Unsafe URLs must fail before Chromium (or any context) is touched."""

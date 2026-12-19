@@ -1,0 +1,14 @@
+ARG CRAWLER_BASE=lead-crawler
+FROM ${CRAWLER_BASE} AS browser
+USER root
+COPY requirements-crawl4ai.txt /opt/lead-requirements-crawl4ai.txt
+COPY requirements-crawl4ai.lock.txt /opt/lead-requirements-crawl4ai.lock.txt
+RUN pip install --no-cache-dir -r /opt/lead-requirements-crawl4ai.lock.txt && \
+    pip check && pip freeze > /opt/lead-crawl4ai-dependencies.txt
+COPY src/scraping /app/src/scraping
+COPY NOTICE.crawl4ai /opt/NOTICE.crawl4ai
+COPY docs/licenses/Crawl4AI-0.9.6-LICENSE.txt /opt/Crawl4AI-LICENSE.txt
+ENV CRAWL4_AI_BASE_DIRECTORY=/tmp/lead-crawl4ai \
+    CRAWL4AI_NO_CLOUD_NOTICE=1 \
+    CRAWL4AI_CHROMIUM_SANDBOX=true
+USER 10001:10001

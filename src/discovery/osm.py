@@ -5,13 +5,18 @@ import math
 from typing import Any, Optional
 
 from src.discovery._http import HttpBackoff, cache_key
-from src.discovery.base import BusinessCandidate, DiscoveryProvider, ProviderError
+from src.discovery.base import BusinessCandidate, DiscoveryProvider, OverpassUnavailable, ProviderError
 from src.discovery.cache import DiskCache
+from src.discovery.geo import geojson_bbox, is_within_requested_area
 from src.discovery.models import DiscoveryQuery
+from src.contact.helpers import normalize_absolute_url
 from src.discovery.nominatim import geocode
+from src.enrichment.normalizer import rejected_host
+from src.net.url_guard import UnsafeUrlError, validate_public_http_url
 from src.settings import (
     DISCOVERY_CACHE_DIR,
     DISCOVERY_POI_CACHE_TTL_HOURS,
+    HTTP_TIMEOUT_SECONDS,
     OVERPASS_API_URL,
     OVERPASS_FALLBACK_URLS,
     OVERPASS_DELAY_SECONDS,
@@ -113,7 +118,8 @@ CATEGORY_TAGS: dict[str, list[tuple[str, str]]] = {
 
 def normalize_category(category: str) -> str:
     """Lowercase/trim a user-supplied category for robust lookups."""
-    return (category or "").strip().lower()
+    key = (category or "").strip().lower()
+    return key[:-1] if key.endswith("s") and key[:-1] in CATEGORY_TAGS else key
 
 
 def overpass_tag_filters(category: str) -> list[tuple[str, str]]:
@@ -136,20 +142,22 @@ def _build_overpass_query(
     north: float,
     east: float,
     cap: int,
+    prefer_no_website: bool = False,
 ) -> str:
     filters = overpass_tag_filters(category)
     bbox = f"{south},{west},{north},{east}"
     clauses: list[str] = []
+    no_web = '[!"website"][!"contact:website"][!"contact:web"]' if prefer_no_website else ""
 
     for key, value in filters:
         if key == "name":
             # For fallback name searches, restrict to commercial/POI entities so
             # Overpass doesn't scan millions of non-POI nodes/ways (which times out).
             clauses.append(
-                f'nw["{key}"~"{value}",i][~"^(amenity|shop|office|craft|healthcare|tourism|leisure|commercial)$"~"."]({bbox});'
+                f'nw["{key}"~"{value}",i][~"^(amenity|shop|office|craft|healthcare|tourism|leisure|commercial)$"~"."]{no_web}({bbox});'
             )
         else:
-            clauses.append(f'nw["{key}"="{value}"]({bbox});')
+            clauses.append(f'nw["{key}"="{value}"]{no_web}({bbox});')
 
     union = "(" + "".join(clauses) + ");"
     cap = max(1, int(cap))
@@ -197,11 +205,21 @@ def _build_address(tags: dict[str, str]) -> Optional[str]:
 def _canonical_url(url: Optional[str]) -> Optional[str]:
     if not url:
         return None
-    url = url.strip()
-    if not url:
+    cleaned = str(url).strip()
+    if not cleaned:
         return None
-    normalized = normalize_url_for_dedupe(url)
-    return normalized or None
+    if "://" not in cleaned:
+        cleaned = "https://" + cleaned
+    cleaned = normalize_absolute_url(cleaned) or ""
+    if not cleaned:
+        return None
+    try:
+        validated = validate_public_http_url(cleaned, resolve_dns=False)
+    except (UnsafeUrlError, ValueError):
+        return None
+    if rejected_host(validated):
+        return None
+    return validated
 
 
 def _element_to_candidate(element: dict[str, Any], category: str) -> Optional[BusinessCandidate]:
@@ -249,6 +267,8 @@ class OpenStreetMapProvider(DiscoveryProvider):
             delay=OVERPASS_DELAY_SECONDS,
             max_retries=OVERPASS_MAX_RETRIES,
             backoff=OVERPASS_RETRY_BACKOFF_SECONDS,
+            # Allow the server its 20-second query budget plus queue and transfer time.
+            timeout=max(30.0, HTTP_TIMEOUT_SECONDS),
         )
         self._cache = DiskCache(DISCOVERY_CACHE_DIR, ttl_hours=DISCOVERY_POI_CACHE_TTL_HOURS)
 
@@ -258,9 +278,10 @@ class OpenStreetMapProvider(DiscoveryProvider):
         *,
         radius: Optional[int] = None,
         limit: Optional[int] = None,
+        prefer_no_website: bool = False,
     ) -> list[BusinessCandidate]:
         category = normalize_category(query.category)
-        location = (query.location or "").strip()
+        location = (query.full_location or "").strip()
         if not location:
             raise ProviderError("Empty location for discovery query.")
         if not category:
@@ -277,7 +298,10 @@ class OpenStreetMapProvider(DiscoveryProvider):
         cap = max(1, int(limit if limit is not None else 100))
         sample_cap = min(max(cap * 3, 50), 200) if cap < 100 else cap
 
-        if point.bbox is not None:
+        poly_box = geojson_bbox(getattr(point, "boundary_geojson", None))
+        if poly_box is not None:
+            south, west, north, east = poly_box
+        elif point.bbox is not None:
             south, west, north, east = point.bbox
         else:
             south, west, north, east = _bbox_around(point.lat, point.lon, radius_m)
@@ -289,9 +313,15 @@ class OpenStreetMapProvider(DiscoveryProvider):
             north=north,
             east=east,
             cap=sample_cap,
+            prefer_no_website=prefer_no_website,
         )
 
-        cache_key_value = cache_key("poi", category, location, south, west, north, east, sample_cap)
+        cache_args: tuple[Any, ...] = (
+            ("poi_noweb", category, location, south, west, north, east, sample_cap)
+            if prefer_no_website
+            else ("poi", category, location, south, west, north, east, sample_cap)
+        )
+        cache_key_value = cache_key(*cache_args)
         elements = self._cache.get(cache_key_value)
         if elements is None:
             logger.info("Overpass query: category=%r location=%r", category, location)
@@ -300,7 +330,11 @@ class OpenStreetMapProvider(DiscoveryProvider):
             last_exc: Optional[BaseException] = None
             for endpoint in endpoints:
                 try:
-                    data = self._http.post_form(endpoint, {"data": ql})
+                    response = self._http.post_form(endpoint, {"data": ql})
+                    if (not isinstance(response, dict) or response.get("remark")
+                            or not isinstance(response.get("elements"), list)):
+                        raise ProviderError("Overpass returned an incomplete result")
+                    data = response
                     break
                 except Exception as exc:
                     last_exc = exc
@@ -315,29 +349,50 @@ class OpenStreetMapProvider(DiscoveryProvider):
                 candidates = self._search_nominatim(category, location, cap=sample_cap)
                 if candidates:
                     return candidates[:cap]
-                raise ProviderError(
-                    f"Overpass request failed on all {len(endpoints)} endpoint(s) and Nominatim fallback had no results. "
-                    f"Detail: {last_exc}"
-                ) from last_exc
-            elements = data.get("elements", []) if isinstance(data, dict) else []
+                raise OverpassUnavailable("Overpass business lookup unavailable") from last_exc
+            elements = data["elements"]
             self._cache.set(cache_key_value, elements)
+
+        boundary = getattr(point, "boundary_geojson", None)
+        alt_names = getattr(point, "alt_names", ()) or ()
+        target_city = query.location.split(",")[0].strip()
+        raw = getattr(point, "raw", None)
+        target_country = (raw.get("address") or {}).get("country_code", "") if isinstance(raw, dict) else ""
 
         candidates = []
         for element in elements:
             candidate = _element_to_candidate(element, category)
-            if candidate is not None:
-                candidates.append(candidate)
+            if candidate is None:
+                continue
+            if boundary is not None:
+                in_area, _ = is_within_requested_area(
+                    lat=candidate.latitude,
+                    lon=candidate.longitude,
+                    locality=candidate.city,
+                    address=candidate.address,
+                    country=candidate.country,
+                    target_city=target_city,
+                    target_country=target_country,
+                    alt_names=alt_names,
+                    boundary_geojson=boundary,
+                    bbox=(south, west, north, east),
+                )
+                if not in_area:
+                    continue
+            candidates.append(candidate)
 
         # Fallback to Nominatim if Overpass returned zero candidates
         if not candidates:
             candidates = self._search_nominatim(category, location, cap=sample_cap)
 
         # Prioritize candidates: website present > phone/email present > address present
+        # (inverted for website when prefer_no_website=True).
         def _candidate_rank(c: BusinessCandidate) -> tuple[int, int, int]:
             has_url = 1 if c.url else 0
-            has_contact = 1 if (c.phone or c.email) else 0
+            url_rank = (1 - has_url) if prefer_no_website else has_url
+            has_contact = int(bool(c.phone)) + int(bool(c.email))
             has_address = 1 if c.address else 0
-            return (has_url, has_contact, has_address)
+            return (url_rank, has_contact, has_address)
 
         # Filter out ghost map pins that have NO website AND NO phone AND NO email AND NO address.
         # A lead with zero contact channels and no website cannot be audited, called, emailed, or pitched.
@@ -353,10 +408,13 @@ class OpenStreetMapProvider(DiscoveryProvider):
         self, category: str, location: str, cap: int
     ) -> list[BusinessCandidate]:
         """Fallback POI search using Nominatim when Overpass is overloaded or returns empty."""
-        import json
-        import urllib.parse
-        import urllib.request
-        from src.settings import NOMINATIM_URL, OSM_USER_AGENT
+        from urllib.parse import urlsplit
+        from src.discovery.nominatim import _request_json
+        from src.settings import NOMINATIM_URL
+
+        # Public Nominatim forbids systematic POI collection.
+        if (urlsplit(NOMINATIM_URL).hostname or "").rstrip(".") == "nominatim.openstreetmap.org":
+            return []
 
         cache_key_val = cache_key("nominatim_poi", category, location, cap)
         cached = self._cache.get(cache_key_val)
@@ -371,14 +429,8 @@ class OpenStreetMapProvider(DiscoveryProvider):
                 "addressdetails": 1,
                 "extratags": 1,
             }
-            url = f"{NOMINATIM_URL}?{urllib.parse.urlencode(params)}"
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": OSM_USER_AGENT, "Accept": "application/json"},
-            )
             try:
-                with urllib.request.urlopen(req, timeout=12) as resp:
-                    items = json.loads(resp.read().decode("utf-8"))
+                items = _request_json(NOMINATIM_URL, params)
                 if isinstance(items, list):
                     self._cache.set(cache_key_val, items)
                 else:

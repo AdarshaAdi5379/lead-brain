@@ -20,6 +20,18 @@ _SECRET_RE = re.compile(
 )
 _QUOTED_NAME_RE = re.compile(r'"([^"]{2,80})"')
 _LEAD_REFERENCE_RE = re.compile(r"(?i)(lead\s*#?\s*\d+|#\s*\d+|founder|owner|manager)")
+_NUMERIC_CLAIM_RE = re.compile(
+    r"\d|[¼½¾⅐-⅟]|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|"
+    r"twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|"
+    r"million|billion|trillion|dozen|half|quarter|third|percent|percentage|"
+    r"average|median|mean|total|sum)\b", re.IGNORECASE,
+)
+
+
+def contains_numeric_claim(text: str) -> bool:
+    """Conservatively reject quantified model prose without field-level evidence."""
+    return bool(_NUMERIC_CLAIM_RE.search(text))
 
 
 def sanitize_text(text: str, *, max_chars: int = 8000) -> str:
@@ -31,6 +43,7 @@ def sanitize_text(text: str, *, max_chars: int = 8000) -> str:
     if not text:
         return ""
     cleaned = _CONTROL_RE.sub("", str(text))
+    cleaned = re.sub(r"(?i)</?lead_data>", "", cleaned)
     cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
     return cleaned[:max_chars]
 

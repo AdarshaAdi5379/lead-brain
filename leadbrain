@@ -1,0 +1,201 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+config=.selfhost/config
+fail() { echo "$*" >&2; exit 1; }
+random_hex() { od -An -N "$1" -tx1 /dev/urandom | tr -d ' \n'; }
+setting() { sed -n "s/^$1=//p" "$config"; }
+compose() {
+  local files=(-f compose.yaml)
+  if [[ $(setting PRIVATE_SEARXNG) == 1 ]]; then files+=(-f compose.search.yaml); fi
+  docker compose --env-file "$config" "${files[@]}" "$@"
+}
+
+command_name=${1:-help}
+case "$command_name" in
+  help|-h|--help)
+    echo "Usage: ./leadbrain install [light|full|crawl4ai|agent] | start | stop | status | logs | password | update | backup | restore DIRECTORY [--from-redis] | ollama list"
+    echo "This product includes software developed by UncleCode (https://x.com/unclecode) as part of the Crawl4AI project (https://github.com/unclecode/crawl4ai)."
+    exit 0 ;;
+esac
+command -v docker >/dev/null && docker compose version >/dev/null || fail "Install Docker with Compose first."
+docker info >/dev/null 2>&1 || fail "Start Docker and try again."
+mkdir -p .selfhost
+chmod 700 .selfhost
+case "$command_name" in
+  install|start|stop|backup|update|restore)
+    mkdir .selfhost/maintenance.lock 2>/dev/null || fail "Maintenance already running. Check .selfhost/maintenance.lock."
+    trap 'rmdir .selfhost/maintenance.lock' EXIT ;;
+esac
+if [[ $command_name == install && ! -f $config ]]; then
+  [[ ${2:-light} =~ ^(light|full|crawl4ai|agent)$ ]] || fail "Choose light, full, crawl4ai or agent."
+  project=${LEADBRAIN_PROJECT:-leadbrain}
+  [[ $project =~ ^[a-z][a-z0-9_-]*$ && $project != lead ]] || fail "Choose a dedicated project name."
+  port=${LEADBRAIN_PORT:-3000}
+  [[ $port =~ ^[1-9][0-9]{3,4}$ ]] && (( port >= 1024 && port <= 65535 )) || fail "Choose a port between 1024 and 65535."
+  [[ -z $(docker ps -aq --filter "label=com.docker.compose.project=$project") ]] || fail "Existing project found. Recover .selfhost/config or choose another LEADBRAIN_PROJECT."
+  [[ -z $(docker volume ls -q --filter "name=^${project}_pg_data") ]] || fail "Existing data found. Recover .selfhost/config before installing."
+  {
+    echo "COMPOSE_PROJECT_NAME=$project"
+    echo "WEB_PORT=$port"
+    echo "PROFILE=light"
+    echo "OLLAMA=0"
+    echo "OLLAMA_MODEL="
+    echo "DATA_SUFFIX="
+    echo "QUEUE_BACKEND=valkey"
+    for key in DB_PASSWORD AUTH_JWT_SECRET ARTIFACT_SIGNING_SECRET BILLING_WEBHOOK_SECRET CRAWLER_INTERNAL_TOKEN; do
+      echo "$key=$(random_hex 32)"
+    done
+    echo "SELF_HOST_PASSWORD=$(random_hex 16)"
+  } > "$config.new"
+  mv "$config.new" "$config"
+fi
+[[ -s $config ]] || fail "Run ./leadbrain install first."
+chmod 600 "$config"
+# Keep credentials independent of the local development .env and shell.
+unset ENRICHMENT_EXA_MCP ENRICHMENT_SEARXNG_URL ENRICHMENT_SEARCH_ENABLED
+unset DB_PASSWORD AUTH_JWT_SECRET ARTIFACT_SIGNING_SECRET BILLING_WEBHOOK_SECRET CRAWLER_INTERNAL_TOKEN SELF_HOST_PASSWORD OLLAMA_MODEL OSM_USER_AGENT NOMINATIM_URL OVERPASS_API_URL OVERPASS_FALLBACK_URLS
+export COMPOSE_PROJECT_NAME="$(setting COMPOSE_PROJECT_NAME)" WEB_PORT="$(setting WEB_PORT)" DATA_SUFFIX="$(setting DATA_SUFFIX)"
+[[ $COMPOSE_PROJECT_NAME =~ ^[a-z][a-z0-9_-]*$ && $COMPOSE_PROJECT_NAME != lead ]] || fail "Invalid project name."
+[[ $DATA_SUFFIX =~ ^(_[0-9a-f]{16})?$ ]] || fail "Invalid data suffix. Recover the saved config."
+[[ $WEB_PORT =~ ^[0-9]+$ ]] && (( WEB_PORT >= 1024 && WEB_PORT <= 65535 )) || fail "WEB_PORT must be between 1024 and 65535."
+if [[ $(setting QUEUE_BACKEND) != valkey ]]; then
+  case "$command_name" in
+    start|install|backup|update)
+      fail "Legacy queue detected. Use the previous version for backup and stop, then ./leadbrain restore DIRECTORY --from-redis. See README." ;;
+  esac
+fi
+profile=$(setting PROFILE)
+if [[ $command_name == install && -n ${2:-} ]]; then profile=$2; fi
+export COMPOSE_PROFILES=light CRAWLER_TARGET=http CRAWLER_MEMORY=384m SERVICE_ENGINE=http ENABLE_VISUAL=0
+export REMOTE_ENGINE=isolated ENGINE_TAG=http CRAWLER_FILE=crawler INFERENCE=none PAGES=3
+unset CRAWLER_BASE
+case "$profile" in
+  light) ;;
+  full|crawl4ai|agent)
+    export COMPOSE_PROFILES=full CRAWLER_TARGET=browser CRAWLER_MEMORY=1536m SERVICE_ENGINE=legacy ENABLE_VISUAL=1 PAGES=5 ENGINE_TAG=browser
+    if [[ $profile != full ]]; then
+      export CRAWLER_FILE=crawl4ai ENGINE_TAG=crawl4ai CRAWLER_BASE="$COMPOSE_PROJECT_NAME-crawler-browser"
+      if [[ $profile == agent ]]; then
+        export CRAWLER_FILE=agent-browser ENGINE_TAG=agent CRAWLER_BASE="$COMPOSE_PROJECT_NAME-crawler-crawl4ai"
+      else
+        export SERVICE_ENGINE=crawl4ai REMOTE_ENGINE=crawl4ai
+      fi
+    fi ;;
+  *) fail "Choose light, full, crawl4ai or agent." ;;
+esac
+if [[ $(setting OLLAMA) == 1 ]]; then
+  export COMPOSE_PROFILES="$COMPOSE_PROFILES,local-ai"
+  if [[ -n $(setting OLLAMA_MODEL) ]]; then export INFERENCE=ollama; fi
+fi
+
+save_setting() {
+  sed "/^$1=/d" "$config" > "$config.new"
+  echo "$1=$2" >> "$config.new"
+  mv "$config.new" "$config"
+}
+build_images() {
+  if [[ $profile == crawl4ai || $profile == agent ]]; then
+    docker build -t "$COMPOSE_PROJECT_NAME-crawler-browser" -f deploy/Dockerfile.crawler .
+    if [[ $profile == agent ]]; then
+      docker build -t "$COMPOSE_PROJECT_NAME-crawler-crawl4ai" -f deploy/Dockerfile.crawl4ai \
+        --build-arg CRAWLER_BASE="$COMPOSE_PROJECT_NAME-crawler-browser" .
+    fi
+  fi
+  COMPOSE_PARALLEL_LIMIT=1 compose build migrate web egress crawler
+}
+start_stack() {
+  if [[ $(setting OLLAMA) != 1 ]]; then
+    compose --profile local-ai stop ollama
+  fi
+  compose up -d --no-build --wait --wait-timeout 180 --remove-orphans || return 1
+  echo "Open http://127.0.0.1:$WEB_PORT/login"
+}
+volume_name() {
+  # Keep redis_data.tgz as the archive name across server versions.
+  local name=$1
+  if [[ $name == redis_data ]]; then name=valkey_data; fi
+  printf '%s_%s%s' "$COMPOSE_PROJECT_NAME" "$name" "$DATA_SUFFIX"
+}
+checksum() {
+  if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+redis_image=$(compose config --images redis)
+backup_stack() {
+  local out=".selfhost/backups/$(date -u +%Y%m%d-%H%M%S)-$(random_hex 3)"
+  for volume in pg_data redis_data artifacts; do
+    docker volume inspect "$(volume_name "$volume")" >/dev/null || fail "Missing $volume volume."
+  done
+  mkdir -p "$out"
+  compose --profile local-ai stop
+  compose up -d --no-build --wait postgres
+  compose exec -T postgres pg_dump -U leadbrain -d leadbrain -Fc > "$out/leads.dump"
+  for volume in redis_data artifacts; do
+    docker run --rm --network none -v "$(volume_name "$volume"):/snapshot:ro" "$redis_image" \
+      tar -czf - -C /snapshot . > "$out/$volume.tgz"
+  done
+  (cd "$out" && checksum leads.dump redis_data.tgz artifacts.tgz > SHA256SUMS)
+  echo "Backup saved in $out"
+}
+restore_stack() {
+  local src=$1 previous=$DATA_SUFFIX
+  [[ -f $src/SHA256SUMS ]] || fail "Choose a complete backup directory."
+  (cd "$src" && checksum leads.dump redis_data.tgz artifacts.tgz | cmp - SHA256SUMS) || fail "Backup verification failed."
+  local queue="$src/redis_data.tgz" helper
+  helper=$(cat scripts/queue-backup.sh)
+  if [[ $2 == --from-redis ]]; then
+    # The old image must already belong to the operator. Never fetch it.
+    converted=$(mktemp .selfhost/converted.XXXXXXXX)
+    trap 'rm -f "$converted"; rmdir .selfhost/maintenance.lock' EXIT
+    docker run --rm --pull never -i --network none --tmpfs /data \
+      redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe \
+      sh -ec "$helper" queue convert < "$queue" > "$converted"
+    queue=$converted
+  fi
+  docker run --rm -i --network none --tmpfs /data "$redis_image" \
+    sh -ec "$helper" queue check < "$queue" || fail "Queue validation failed. Check the archive and migration instructions."
+  # Validate offline before touching any running service or creating volumes.
+  docker run --rm -i --network none "$(compose config --images postgres)" \
+    pg_restore --list < "$src/leads.dump" >/dev/null
+  if [[ $(setting QUEUE_BACKEND) != valkey ]]; then build_images; fi
+  compose --profile local-ai down --remove-orphans
+  export DATA_SUFFIX="_$(random_hex 8)"
+  echo "Restoring into new volumes. Previous data suffix was '$previous'."
+  compose up -d --no-build --wait postgres
+  compose exec -T postgres pg_restore -U leadbrain -d leadbrain --no-owner --single-transaction < "$src/leads.dump"
+  local archive
+  for volume in redis_data artifacts; do
+    archive="$src/$volume.tgz"
+    if [[ $volume == redis_data ]]; then archive=$queue; fi
+    docker run --rm -i --network none -v "$(volume_name "$volume"):/snapshot" "$redis_image" \
+      tar -xzf - -C /snapshot < "$archive"
+  done
+  if ! start_stack; then
+    compose --profile local-ai down --remove-orphans
+    fail "Restore startup failed. Previous volumes are still selected."
+  fi
+  sed -e '/^DATA_SUFFIX=/d' -e '/^QUEUE_BACKEND=/d' "$config" > "$config.new"
+  printf 'DATA_SUFFIX=%s\nQUEUE_BACKEND=valkey\n' "$DATA_SUFFIX" >> "$config.new"
+  mv "$config.new" "$config"
+}
+case "$command_name" in
+  install)
+    build_images
+    save_setting PROFILE "$profile"
+    start_stack
+    echo "Display your owner password with ./leadbrain password" ;;
+  start) start_stack ;;
+  stop) compose --profile local-ai down --remove-orphans ;;
+  password) setting SELF_HOST_PASSWORD ;;
+  logs) compose logs --tail=60 ;;
+  status) compose ps -a ;;
+  backup) backup_stack; start_stack ;;
+  restore)
+    [[ -n ${2:-} ]] || fail "Provide a backup directory."
+    [[ -z ${3:-} || $3 == --from-redis ]] || fail "See ./leadbrain help."
+    restore_stack "$2" "${3:-}" ;;
+  update) build_images; backup_stack; start_stack ;;
+  ollama) shift; compose exec ollama ollama "$@" ;;
+  *) fail "See ./leadbrain help." ;;
+esac

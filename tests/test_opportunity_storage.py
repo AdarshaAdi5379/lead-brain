@@ -46,7 +46,7 @@ class TestOpportunityStorage(unittest.TestCase):
             normalized = _insert_lead(connection, run_id)
             lead_id = int(
                 connection.execute(
-                    "SELECT id FROM leads WHERE website_url_normalized = ?", (normalized,)
+                    "SELECT id FROM leads WHERE business_id = ?", (normalized,)
                 ).fetchone()["id"]
             )
 
@@ -78,7 +78,7 @@ class TestOpportunityStorage(unittest.TestCase):
             normalized = _insert_lead(connection, run_id)
             lead_id = int(
                 connection.execute(
-                    "SELECT id FROM leads WHERE website_url_normalized = ?", (normalized,)
+                    "SELECT id FROM leads WHERE business_id = ?", (normalized,)
                 ).fetchone()["id"]
             )
 
@@ -102,7 +102,7 @@ class TestOpportunityStorage(unittest.TestCase):
             normalized = _insert_lead(connection, run_id)
             lead_id = int(
                 connection.execute(
-                    "SELECT id FROM leads WHERE website_url_normalized = ?", (normalized,)
+                    "SELECT id FROM leads WHERE business_id = ?", (normalized,)
                 ).fetchone()["id"]
             )
 

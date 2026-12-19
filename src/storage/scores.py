@@ -31,13 +31,15 @@ DIMENSION_TO_COLUMN = {
 }
 
 
-def replace_score(connection: sqlite3.Connection, lead_id: int, score: LeadScore) -> int:
+def replace_score(connection: sqlite3.Connection, lead_id: int, score: LeadScore, *, commit: bool = True) -> int:
     """Deterministically store one score row per lead (delete-then-insert).
 
     Re-running the pipeline for the same lead replaces the previous score,
     keeping results consistent on re-runs.
     """
     lead_id = int(lead_id)
+    connection.execute("UPDATE leads SET score=?, priority=? WHERE id=?",
+                       (score.final_score, score.priority_label, lead_id))
     connection.execute("DELETE FROM lead_scores WHERE lead_id = ?", (lead_id,))
 
     values: dict[str, Any] = {"lead_id": lead_id}
@@ -78,7 +80,8 @@ def replace_score(connection: sqlite3.Connection, lead_id: int, score: LeadScore
         """,
         values,
     )
-    connection.commit()
+    if commit:
+        connection.commit()
     return int(cursor.lastrowid)
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -11,6 +13,11 @@ from bs4 import BeautifulSoup
 from src.enrichment.base import LeadContext
 from src.enrichment.config import EnrichmentConfig
 from src.enrichment.normalizer import clean_candidate_url
+
+try:
+    from ddgs import DDGS  # type: ignore
+except Exception:  # pragma: no cover
+    DDGS = None  # type: ignore
 
 # Result link selectors for the anonymous HTML endpoint. The second is a
 # fallback in case DuckDuckGo changes markup over time.
@@ -54,14 +61,53 @@ def _parse_results(html: str) -> list[str]:
     return urls
 
 
-def search_web(query: str, config: EnrichmentConfig) -> list[str]:
-    """Anonymous web search for candidate URLs (free, no account required).
+def _search_searxng(query: str, config: EnrichmentConfig) -> list[str]:
+    base = (config.searxng_url or "").strip().rstrip("/")
+    if not base:
+        return []
+    params = urllib.parse.urlencode({"q": query, "format": "json"})
+    url = f"{base}/search?{params}"
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": config.user_agent, "Accept": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=config.search_timeout_s) as response:
+        payload = json.loads(response.read(1_000_000).decode("utf-8", errors="replace"))
+    urls: list[str] = []
+    seen: set[str] = set()
+    for item in payload.get("results") or []:
+        if not isinstance(item, dict):
+            continue
+        cleaned = clean_candidate_url(item.get("url"))
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        urls.append(cleaned)
+        if len(urls) >= config.max_search_results:
+            break
+    return urls
 
-    Issues one polite GET against the DuckDuckGo HTML endpoint with a single
-    retry on transient failures, then returns up to ``max_search_results``
-    normalized organic results. Search output is discovery only: every URL
-    must still pass deterministic verification before it can be stored.
-    """
+
+def _search_ddgs(query: str, config: EnrichmentConfig) -> list[str]:
+    if DDGS is None:
+        return []
+    urls: list[str] = []
+    seen: set[str] = set()
+    results = DDGS().text(query, max_results=max(config.max_search_results * 2, 5))
+    for item in results or []:
+        if not isinstance(item, dict):
+            continue
+        cleaned = clean_candidate_url(item.get("href") or item.get("url"))
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        urls.append(cleaned)
+        if len(urls) >= config.max_search_results:
+            break
+    return urls
+
+
+def _search_ddg_html(query: str, config: EnrichmentConfig) -> list[str]:
     params = urllib.parse.urlencode({"q": query})
     url = f"{config.search_url}?{params}"
     request = urllib.request.Request(
@@ -89,4 +135,262 @@ def search_web(query: str, config: EnrichmentConfig) -> list[str]:
     raise RuntimeError(f"Web search failed: {last_error}") from last_error
 
 
+def search_web(query: str, config: EnrichmentConfig) -> list[str]:
+    """Free web search for candidate URLs (SearXNG -> DDG HTML -> ddgs fallback).
+
+    Search output is discovery only: every URL must still pass deterministic
+    verification before it can be stored.
+    """
+    backend = (config.search_backend or "auto").strip().lower()
+    if backend == "searxng":
+        return _search_searxng(query, config)
+    if backend == "ddgs":
+        return _search_ddgs(query, config)
+    if backend == "ddg_html":
+        return _search_ddg_html(query, config)
+
+    # "auto": prefer self-hosted SearXNG when configured, else DDG HTML with
+    # multi-engine ddgs fallback when DDG HTML is blocked/empty.
+    if config.searxng_url:
+        try:
+            results = _search_searxng(query, config)
+            if results:
+                return results
+        except Exception:
+            pass
+
+    ddg_error: Optional[BaseException] = None
+    try:
+        results = _search_ddg_html(query, config)
+        if results:
+            return results
+    except Exception as exc:
+        ddg_error = exc
+
+    if DDGS is not None:
+        try:
+            results = _search_ddgs(query, config)
+            if results:
+                return results
+        except Exception:
+            pass
+
+    if ddg_error is not None:
+        raise ddg_error
+    return []
+
+
 SearchClient = Callable[[str], list[str]]
+
+
+class SearchUnavailable(Exception):
+    """No trustworthy search response. Stop this round without inferring absence."""
+
+
+class _NoSearchRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def search_evidence(query: str, config: EnrichmentConfig) -> list[tuple[str, str]]:
+    """Keep snippets and profile URLs stripped by the website-only enricher.
+
+    Only the configured search service receives a request. Never follow organic
+    results here or switch providers on a challenge.
+    """
+    if not config.search_enabled:
+        raise SearchUnavailable("Independent search is disabled.")
+    use_json = config.search_backend == "searxng" or (
+        config.search_backend == "auto" and bool(config.searxng_url))
+    if use_json and not config.searxng_url:
+        raise SearchUnavailable("Configure a permitted SearXNG instance.")
+    base = config.searxng_url.rstrip("/") + "/search" if use_json else config.search_url
+    # SearXNG query operators must not let a map listing select an engine.
+    if use_json:
+        query = re.sub(r"[!:@<>]", " ", query)
+    params = {"q": query, **({"format": "json"} if use_json else {})}
+    request = urllib.request.Request(base + "?" + urllib.parse.urlencode(params),
+                                     headers={"User-Agent": config.user_agent})
+    try:
+        with urllib.request.build_opener(_NoSearchRedirect()).open(
+            request, timeout=min(config.search_timeout_s, 10)
+        ) as response:
+            if response.status == 202:
+                body = response.read(250_000).lower()
+                if b"challenge-form" in body or b"anomaly-modal" in body:
+                    raise SearchUnavailable("Search challenge (HTTP 202).")
+                raise SearchUnavailable("Search accepted but incomplete (HTTP 202).")
+            if response.status != 200:
+                raise SearchUnavailable(f"Search returned HTTP {response.status}.")
+            body = response.read(1_000_001).decode("utf-8", "replace")
+        if len(body) > 1_000_000:
+            raise SearchUnavailable("Search response exceeded the size limit.")
+        if re.search(r"(?i)(?:id=[\"']challenge-form|anomaly-modal|cf-chl-|captcha-delivery\.com|verify you are human|unusual traffic from your)", body[:50000]):
+            raise SearchUnavailable("Search challenge detected.")
+        if use_json:
+            payload = json.loads(body)
+            if not isinstance(payload.get("results"), list) or payload.get("error") or payload.get("errors"):
+                raise SearchUnavailable("Invalid SearXNG response.")
+            if payload.get("unresponsive_engines"):
+                raise SearchUnavailable("Search engines returned incomplete results.")
+            hits = [(r["url"], f"{r.get('title', '')} {r.get('content', '')}") for r in payload["results"]]
+        else:
+            soup = BeautifulSoup(body, "html.parser")
+            if soup.select_one("#challenge-form, .anomaly-modal"):
+                raise SearchUnavailable("Search requires a challenge. No further requests made.")
+            hits = []
+            for row in soup.select(".result:not(.result--ad)"):
+                link = row.select_one("a.result__a")
+                if link and link.get("href"):
+                    snippet = row.select_one(".result__snippet")
+                    hits.append((_decode_result_href(str(link["href"])), link.get_text(" ", strip=True)
+                                 + " " + (snippet.get_text(" ", strip=True) if snippet else "")))
+            if not hits and not soup.select_one(".no-results, .result--no-result"):
+                raise SearchUnavailable("Search returned no recognizable evidence.")
+        if any(not isinstance(url, str) or not url for url, _ in hits):
+            raise SearchUnavailable("Search returned malformed results.")
+        return [(url, text[:2400]) for url, text in hits[:30]]
+    except urllib.error.HTTPError as exc:
+        raise SearchUnavailable(f"Search returned HTTP {exc.code}.") from exc
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise SearchUnavailable("Independent search unavailable.") from exc
+
+
+def _exa_results(payload: dict) -> list[tuple[str, str]]:
+    """Exa MCP returns one or more text blocks of titled search results."""
+    result = payload.get("result") or {}
+    if payload.get("error") or result.get("isError"):
+        error = str(payload.get("error") or result.get("content", "")).lower()
+        if any(marker in error for marker in ("rate limit", "quota", "429")):
+            raise SearchUnavailable("Exa MCP search limit reached.")
+        if "timeout" in error or "timed out" in error:
+            raise SearchUnavailable("Exa MCP search timed out.")
+        raise SearchUnavailable("Exa MCP returned a tool error.")
+    if not result.get("content"):
+        raise SearchUnavailable("Exa MCP did not complete the search.")
+    hits = []
+    for block in result["content"]:
+        text = block["text"].strip()
+        if text.lower().rstrip(".") in {"no results found", "no search results found"}:
+            continue
+        entries = re.split(r"(?m)^Title: *", text)
+        if len(entries) < 2:
+            raise SearchUnavailable("Unexpected Exa MCP search response.")
+        for entry in entries[1:]:
+            title, _, detail = entry.partition("\n")
+            link = re.search(r"(?m)^URL: (https?://\S+)", detail)
+            if not link:
+                raise SearchUnavailable("Incomplete Exa MCP result.")
+            content = detail.partition("Highlights:")[2] or detail[link.end():]
+            hits.append((link[1], " ".join((title + " " + content).split())[:3000]))
+    return hits[:12]
+
+
+def search_exa(query: str, config: EnrichmentConfig, *, discovery=False) -> list[tuple[str, str]]:
+    """Keyless, explicitly enabled remote MCP search. Never send secrets or page content."""
+    if not config.search_enabled or not config.exa_mcp:
+        raise SearchUnavailable("Exa MCP disabled.")
+    import requests
+
+    deadline = time.monotonic() + min(config.search_timeout_s + 6, 20)
+    with requests.Session() as session:
+        session.trust_env = False
+        session.headers.update({"Accept": "application/json, text/event-stream",
+                                "User-Agent": "Lead-Brain/1.0 (business verification)"})
+
+        def rpc(method, params, request_id=None):
+            data = {"jsonrpc": "2.0", "method": method, "params": params}
+            if request_id is not None:
+                data["id"] = request_id
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SearchUnavailable("Exa MCP timed out.")
+            with session.post("https://mcp.exa.ai/mcp", json=data, timeout=remaining,
+                              allow_redirects=False, stream=True) as response:
+                if request_id is None and response.status_code in (200, 202, 204):
+                    return
+                if response.status_code != 200:
+                    raise SearchUnavailable(f"Exa MCP returned HTTP {response.status_code}.")
+                if method == "initialize" and response.headers.get("Mcp-Session-Id"):
+                    session.headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
+                body = bytearray()
+                for chunk in response.iter_content(16384):
+                    body.extend(chunk)
+                    if len(body) > 1_000_000 or time.monotonic() > deadline:
+                        raise SearchUnavailable("Exa MCP response exceeded budget.")
+                text = body.decode("utf-8")
+                frames = [line[5:] for line in text.splitlines() if line.startswith("data:")]
+                for frame in frames or [text]:
+                    message = json.loads(frame)
+                    if message.get("id") == request_id:
+                        return message
+                raise SearchUnavailable("Missing Exa MCP response.")
+
+        try:
+            init = rpc("initialize", {"protocolVersion": "2025-03-26", "capabilities": {},
+                                      "clientInfo": {"name": "lead-brain", "version": "1.0"}}, 1)
+            session.headers["MCP-Protocol-Version"] = init["result"]["protocolVersion"]
+            rpc("notifications/initialized", {})
+            return _exa_results(rpc("tools/call", {"name": "web_search_exa", "arguments": {
+                "query": query, "numResults": 10,
+                "objective": "Find relevant original public sources for this query." if discovery else
+                             "Find the official business site, local listings and public social profiles. "
+                             "Prioritize address and telephone evidence for this exact branch."
+            }}, 2))
+        except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise SearchUnavailable("Exa MCP unavailable or invalid response.") from exc
+
+
+def read_public_page_jina(url: str, config: EnrichmentConfig) -> tuple[Optional[str], str]:
+    """Read a public profile/business page via Jina Reader (agent-reach web channel).
+
+    Validates the destination URL first, never sends private/loopback URLs,
+    disables redirects, and strictly respects HTTP 429/403 rate limits and
+    anti-bot blocks without ever attempting to bypass them.
+    Returns ``(text_or_none, status)`` where status is ``ok``, ``rate_limited``,
+    ``blocked``, ``disabled``, or ``unavailable``.
+    """
+    if not config.search_enabled or not config.jina_reader:
+        return None, "disabled"
+    from src.net.url_guard import UnsafeUrlError, validate_public_http_url
+
+    try:
+        validated = validate_public_http_url(url, resolve_dns=False)
+    except (UnsafeUrlError, ValueError):
+        return None, "blocked"
+
+    reader_url = "https://r.jina.ai/" + validated
+    request = urllib.request.Request(
+        reader_url,
+        headers={
+            "User-Agent": "Lead-Brain/1.0 (business verification)",
+            "Accept": "text/plain, text/markdown",
+            "X-No-Cache": "false",
+        },
+    )
+    try:
+        with urllib.request.build_opener(_NoSearchRedirect()).open(
+            request, timeout=min(config.search_timeout_s, 12)
+        ) as response:
+            if response.status == 429:
+                return None, "rate_limited"
+            if response.status in (401, 403, 451):
+                return None, "blocked"
+            if response.status != 200:
+                return None, "unavailable"
+            raw = response.read(80_001).decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            return None, "rate_limited"
+        if exc.code in (401, 403, 451):
+            return None, "blocked"
+        return None, "unavailable"
+    except (OSError, ValueError):
+        return None, "unavailable"
+
+    from src.scraping.crawl_policy import READER_BLOCK_MARKERS
+    cleaned = raw.strip()
+    lowered = cleaned.lower()
+    if len(cleaned) < 200 or any(marker in lowered for marker in READER_BLOCK_MARKERS):
+        return None, "blocked"
+    return cleaned[:16_000], "ok"

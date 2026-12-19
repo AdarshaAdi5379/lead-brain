@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 import unittest
+import io
+import urllib.error
+from unittest.mock import patch
 
 from src.chat.safety import fenced_data, redact, sanitize_text, validate_grounded_answer
+from src.chat.config import ChatConfig, from_settings
+from types import SimpleNamespace
+
+
+class DefaultChatConfigTests(unittest.TestCase):
+    def test_synthesis_is_disabled_without_configuration(self) -> None:
+        self.assertEqual(ChatConfig().llm_backend, "none")
+        self.assertEqual(from_settings(SimpleNamespace()).llm_backend, "none")
 
 
 class SanitizeTests(unittest.TestCase):
@@ -21,6 +32,14 @@ class SanitizeTests(unittest.TestCase):
 
 
 class RedactTests(unittest.TestCase):
+    def test_chat_http_errors_do_not_include_provider_response_body(self) -> None:
+        from src.chat.llm import _http_post_json
+        error = urllib.error.HTTPError("http://localhost", 401, "denied", {}, io.BytesIO(b"private business data"))
+        with patch("src.chat.llm.open_inference", side_effect=error):
+            with self.assertRaises(RuntimeError) as caught:
+                _http_post_json("http://localhost", {}, {}, 1)
+        self.assertNotIn("private business data", str(caught.exception))
+
     def test_secret_tokens_redacted(self) -> None:
         self.assertNotIn("sk-abc", redact("key sk-abc123def456ghi789jkl on wire"))
         self.assertNotIn("abcdef", redact("bearer abcdef1234567890abcdef"))

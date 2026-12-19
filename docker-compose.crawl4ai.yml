@@ -1,0 +1,14 @@
+# Optional library integration; inherits the existing networkless crawler boundary.
+services:
+  crawler:
+    image: lead-crawler-crawl4ai
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.crawl4ai
+    environment:
+      CRAWLER_SERVICE_ENGINE: crawl4ai
+      CRAWL4_AI_BASE_DIRECTORY: /tmp/lead-crawl4ai
+      CRAWL4AI_CHROMIUM_SANDBOX: "true"
+  worker:
+    environment:
+      CRAWLER_ENGINE: crawl4ai

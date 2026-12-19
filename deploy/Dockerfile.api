@@ -1,0 +1,36 @@
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    LOG_FORMAT_JSON=1 \
+    CRAWL_CACHE_DIR=/tmp/lead-cache/crawl \
+    DISCOVERY_CACHE_DIR=/tmp/lead-cache/discovery \
+    VISUAL_SCREENSHOT_DIR=/tmp/lead-cache/screenshots \
+    SEARCH_CHROMA_DIR=/tmp/lead-cache/chroma
+
+WORKDIR /app
+
+ARG REQUIREMENTS=requirements-api.txt
+COPY ${REQUIREMENTS} ./
+RUN pip install --no-cache-dir -r ${REQUIREMENTS} && pip check
+
+COPY alembic.ini ./
+COPY migrations ./migrations
+COPY src ./src
+COPY api ./api
+COPY workers ./workers
+
+RUN useradd --uid 10001 --create-home --shell /bin/bash lead && \
+    mkdir -p /tmp/lead-cache/discovery /app/artifacts && \
+    chown -R lead:lead /app /tmp/lead-cache
+USER lead
+# Preinstall the signed DuckDB range reader for the self-hosted worker.
+RUN if [ "$REQUIREMENTS" = requirements-selfhost.lock.txt ]; then python -m src.discovery.overture; fi
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+
+CMD ["uvicorn", "api.app:get_app", "--factory", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]

@@ -7,6 +7,16 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup, Tag
 
+try:
+    from selectolax.lexbor import LexborHTMLParser  # type: ignore
+except Exception:  # pragma: no cover
+    LexborHTMLParser = None  # type: ignore
+
+try:
+    import trafilatura  # type: ignore
+except Exception:  # pragma: no cover
+    trafilatura = None  # type: ignore
+
 # Element selectors stripped before visible text is extracted. They are
 # navigation/boilerplate (Step 6) and add little business value.
 BOILERPLATE_SELECTORS = [
@@ -144,8 +154,83 @@ def _collect_text_blocks(body: Tag) -> list[str]:
     return blocks
 
 
+def _parse_with_lexbor(html: str, url: str) -> PageContent:
+    tree = LexborHTMLParser(html or "")
+    for selector in BOILERPLATE_SELECTORS:
+        for node in tree.css(selector):
+            node.decompose()
+
+    title_node = tree.css_first("title")
+    title = _clean_text(title_node.text(separator=" ") if title_node is not None else "")
+
+    description = ""
+    for meta in tree.css("meta[name]"):
+        if (meta.attributes.get("name") or "").strip().lower() == "description":
+            description = _clean_text(meta.attributes.get("content"))
+            break
+
+    canonical: Optional[str] = None
+    for link_node in tree.css("link[rel]"):
+        rel_val = (link_node.attributes.get("rel") or "").lower().split()
+        if "canonical" in rel_val:
+            href = _clean_text(link_node.attributes.get("href"))
+            canonical = urljoin(url, href) if href else None
+            break
+
+    headings_list: list[Heading] = []
+    for h in tree.css("h1, h2, h3, h4, h5, h6"):
+        h_text = _clean_text(h.text(separator=" "))
+        if h_text and h.tag and len(h.tag) == 2 and h.tag[1].isdigit():
+            headings_list.append(Heading(level=int(h.tag[1]), text=h_text))
+    headings = tuple(headings_list)
+
+    # Prefer Trafilatura over the boilerplate-stripped HTML for rich main-body
+    # prose; fall back to block extraction on minimal/short pages.
+    text = ""
+    if trafilatura is not None:
+        try:
+            tree.unwrap_tags(["b", "strong", "i", "em", "span", "u", "small", "a"])
+            cleaned_html = tree.html or ""
+            if cleaned_html:
+                extracted = trafilatura.extract(
+                    cleaned_html,
+                    include_comments=False,
+                    include_tables=True,
+                    deduplicate=True,
+                )
+                if extracted and len(extracted.strip()) >= 20:
+                    text = extracted.strip()
+        except Exception:
+            text = ""
+
+    if not text:
+        blocks: list[str] = []
+        seen: set[str] = set()
+        root = tree.body or tree.root
+        if root is not None:
+            for node in root.css(",".join(sorted(_TEXT_TAGS))):
+                t = _clean_text(node.text(separator=" "))
+                if t and t.lower() not in seen:
+                    seen.add(t.lower())
+                    blocks.append(t)
+        text = "\n\n".join(blocks)
+
+    return PageContent(
+        url=url,
+        title=title,
+        meta_description=description,
+        canonical_url=canonical,
+        headings=headings,
+        text=text,
+        word_count=len(text.split()) if text else 0,
+    )
+
+
 def parse_page(html: str, url: str) -> PageContent:
     """Extract the structured content of a rendered page from its HTML."""
+    if LexborHTMLParser is not None:
+        return _parse_with_lexbor(html, url)
+
     soup = BeautifulSoup(html or "", "html.parser")
 
     for selector in BOILERPLATE_SELECTORS:
@@ -181,17 +266,26 @@ def extract_contact_clues(html_text: str, url: str) -> list[str]:
     links or footers, which the boilerplate removal intentionally strips.
 
     Returns short, deduplicated lines like 'email: bob@example.com'."""
-    soup = BeautifulSoup(html_text or "", "html.parser")
     clues: list[str] = []
 
-    # mailto: and tel: hrefs are the most reliable signal.
-    for tag in soup.find_all("a", href=True):
-        href = (tag.get("href") or "").strip()
-        lowered = href.lower()
-        if lowered.startswith("mailto:"):
-            clues.append(f"email: {href[7:]}")
-        elif lowered.startswith("tel:"):
-            clues.append(f"phone: {href[4:]}")
+    if LexborHTMLParser is not None:
+        tree = LexborHTMLParser(html_text or "")
+        for tag in tree.css("a[href]"):
+            href = (tag.attributes.get("href") or "").strip()
+            lowered = href.lower()
+            if lowered.startswith("mailto:"):
+                clues.append(f"email: {href[7:]}")
+            elif lowered.startswith("tel:"):
+                clues.append(f"phone: {href[4:]}")
+    else:
+        soup = BeautifulSoup(html_text or "", "html.parser")
+        for tag in soup.find_all("a", href=True):
+            href = (tag.get("href") or "").strip()
+            lowered = href.lower()
+            if lowered.startswith("mailto:"):
+                clues.append(f"email: {href[7:]}")
+            elif lowered.startswith("tel:"):
+                clues.append(f"phone: {href[4:]}")
 
     # Common footer/address text can hold bare emails.
     for match in _EMAIL_RE.finditer(html_text):

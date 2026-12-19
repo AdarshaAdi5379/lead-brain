@@ -243,8 +243,19 @@ def _greeting(context: Mapping[str, Any], style: str, facts: Sequence[Any]) -> s
     return _read(style).get("greeting", "").format(**_values(context))
 
 
+def _has_audit_evidence(context: Mapping[str, Any], facts: Sequence[Any]) -> bool:
+    """Whether an actual website audit/fact exists (never claim a review without one)."""
+    if context.get("seo") or context.get("visual"):
+        return True
+    if context.get("top_seo_issues") or context.get("top_visual_issues"):
+        return True
+    if any(getattr(f, "key", "") != "no_website" for f in facts):
+        return True
+    return False
+
+
 def _observation(context: Mapping[str, Any], style: str, facts: Sequence[Any]) -> str:
-    if not _has_website(context):
+    if not _has_website(context) or not _has_audit_evidence(context, facts):
         return _NO_WEBSITE_OBSERVATION.format(**_values(context))
     return _read(style).get("observation", "").format(
         **_values(context), fact_phrase=fact_phrase(facts)

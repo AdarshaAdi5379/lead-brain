@@ -1,16 +1,17 @@
-# Optional dependencies for the local semantic search engine (Phase 14).
+# Optional dependencies for the local semantic search engine (Phase 14 + S5).
 #
 # The engine works out of the box with zero extra dependencies: the
-# deterministic HashingEmbedder (pure stdlib) and the SQLite vector store are
-# the defaults. Install these only when you want the higher-quality
-# sentence-transformers embeddings and the ChromaDB ANN accelerator.
+# deterministic HashingEmbedder (pure stdlib) + SQLite vector/FTS5 store are
+# the defaults. Install these for lightweight ONNX semantic embeddings and
+# sqlite-vec ANN acceleration (no PyTorch required with fastembed):
 #
 #   pip install -r requirements-search.txt
 #
-# Then opt in via .env:
-#   SEARCH_EMBEDDER=sentence
-#   SEARCH_VECTOR_STORE=chroma
-# "auto" (the default) picks them up automatically when importable.
+# Then opt in via .env (or use "auto" which picks cached/available backends):
+#   SEARCH_EMBEDDER=fastembed
+#   SEARCH_VECTOR_STORE=sqlite_vec
+#
+# Legacy heavy option (requires PyTorch): sentence-transformers>=2.7, chromadb>=0.5.5
 
-sentence-transformers>=2.7
-chromadb>=0.5.5
+fastembed>=0.6
+sqlite-vec>=0.1.6

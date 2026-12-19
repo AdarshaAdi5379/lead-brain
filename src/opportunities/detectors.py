@@ -31,6 +31,7 @@ from src.opportunities.rules import (
     seo_audit,
     visual_audit,
     visual_int,
+    well_known_probed,
 )
 from src.scoring.base import LeadScore, ScoringInputs
 from src.scoring.rules import is_https_url
@@ -46,7 +47,7 @@ def detect_website_redesign(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -98,7 +99,7 @@ def detect_seo_improvement(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -126,12 +127,13 @@ def detect_seo_improvement(
         points += config.seo_duplicate_titles_points
         evidence.append(f"{duplicates} page(s) share duplicate title tags")
 
-    if not audit_int(audit, "sitemap_detected"):
-        points += config.seo_no_sitemap_points
-        evidence.append("No XML sitemap detected")
-    if not audit_int(audit, "robots_txt_detected"):
-        points += config.seo_no_robots_points
-        evidence.append("No robots.txt detected")
+    if well_known_probed(audit):
+        if not audit_int(audit, "sitemap_detected"):
+            points += config.seo_no_sitemap_points
+            evidence.append("No XML sitemap detected")
+        if not audit_int(audit, "robots_txt_detected"):
+            points += config.seo_no_robots_points
+            evidence.append("No robots.txt detected")
 
     thin = audit_int(audit, "pages_with_thin_content")
     if thin > 0:
@@ -151,7 +153,7 @@ def detect_performance_optimization(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     points = 0
     evidence: list[str] = []
@@ -186,7 +188,7 @@ def detect_accessibility_improvement(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -224,7 +226,7 @@ def detect_content_improvement(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -241,17 +243,19 @@ def detect_content_improvement(
         evidence.append(f"Weak overall content ({content}/100)")
 
     pages = audit_pages(audit)
-    types = {str(page.get("page_type") or "").lower() for page in pages if page.get("page_type")}
-    labels = {str(page.get("label") or "").lower() for page in pages if page.get("label")}
-    has_services = bool(types & {"services", "product"}) or bool(labels & {"services", "products"})
-    has_about = bool(types & {"about"}) or bool(labels & {"about", "aboutus"})
+    inspected_count = max(audit_int(audit, "total_pages_audited"), len(pages))
+    if inspected_count > 1:
+        types = {str(page.get("page_type") or "").lower() for page in pages if page.get("page_type")}
+        labels = {str(page.get("label") or "").lower() for page in pages if page.get("label")}
+        has_services = bool(types & {"services", "product"}) or bool(labels & {"services", "products"})
+        has_about = bool(types & {"about"}) or bool(labels & {"about", "aboutus"})
 
-    if not has_services:
-        points += config.content_no_services_points
-        evidence.append("No services/products page found in the crawl")
-    if not has_about:
-        points += config.content_no_about_points
-        evidence.append("No about page found in the crawl")
+        if not has_services:
+            points += config.content_no_services_points
+            evidence.append("No services/products page found in the crawl")
+        if not has_about:
+            points += config.content_no_about_points
+            evidence.append("No about page found in the crawl")
 
     return build_opportunity("content_improvement", points, evidence, config)
 
@@ -261,7 +265,7 @@ def detect_brand_refresh(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -301,16 +305,19 @@ def detect_technical_modernization(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     points = 0
     evidence: list[str] = []
+    concrete_legacy_signal = False
 
     if legacy_library_detected(signals):
+        concrete_legacy_signal = True
         points += config.techmod_jquery_points
         evidence.append("Legacy JavaScript library (jQuery) detected")
 
     if legacy_platform(signals):
+        concrete_legacy_signal = True
         points += config.techmod_legacy_cms_points
         evidence.append(f"Legacy CMS in use ({platform(signals)})")
 
@@ -319,12 +326,18 @@ def detect_technical_modernization(
         evidence.append("No modern frontend framework detected")
 
     if complexity(signals) == "basic":
+        concrete_legacy_signal = True
         points += config.techmod_basic_complexity_points
         evidence.append("Site complexity rated basic")
 
     if platform(signals) in ("", "unknown"):
         points += config.techmod_unknown_platform_points
         evidence.append("Site platform could not be determined")
+
+    # Never fabricate a modernization opportunity purely from "unknown platform"
+    # + absence of React/Next.js when no legacy or basic-architecture signal exists.
+    if not concrete_legacy_signal:
+        return None
 
     return build_opportunity("technical_modernization", points, evidence, config)
 
@@ -334,7 +347,7 @@ def detect_mobile_optimization(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     points = 0
     evidence: list[str] = []
@@ -393,7 +406,7 @@ def detect_security_improvement(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     points = 0
     evidence: list[str] = []
@@ -415,11 +428,12 @@ def detect_local_seo(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
     evidence: list[str] = []
+    has_seo_gap = False
 
     has_location = bool((signals.city or "").strip() or (signals.state or "").strip() or (signals.address or "").strip())
     if has_location:
@@ -428,16 +442,22 @@ def detect_local_seo(
 
     html = audit_int(audit, "html_pages")
     if html > 0 and audit_int(audit, "pages_with_json_ld") == 0:
+        has_seo_gap = True
         points += config.local_no_structured_data_points
         evidence.append("No LocalBusiness structured data detected")
 
-    if not audit_int(audit, "sitemap_detected"):
-        points += config.local_no_sitemap_points
-        evidence.append("No XML sitemap for local indexing")
+    if well_known_probed(audit):
+        if not audit_int(audit, "sitemap_detected"):
+            has_seo_gap = True
+            points += config.local_no_sitemap_points
+            evidence.append("No XML sitemap for local indexing")
+        if not audit_int(audit, "robots_txt_detected"):
+            has_seo_gap = True
+            points += config.local_no_robots_points
+            evidence.append("No robots.txt found")
 
-    if not audit_int(audit, "robots_txt_detected"):
-        points += config.local_no_robots_points
-        evidence.append("No robots.txt found")
+    if not has_seo_gap:
+        return None
 
     if has_contact_page(signals.crawl):
         points += config.local_has_contact_points
@@ -451,28 +471,38 @@ def detect_contact_funnel_improvement(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     points = 0
     evidence: list[str] = []
 
-    if not has_contact_page(signals.crawl):
-        points += config.funnel_no_contact_page_points
-        evidence.append("No contact page found in the crawl")
-
+    audit = seo_audit(signals)
+    crawl_pages = signals.crawl.get("pages") if isinstance(signals.crawl, dict) else []
+    inspected_count = max(
+        audit_int(audit, "total_pages_audited"),
+        len(crawl_pages) if isinstance(crawl_pages, list) else 0,
+    )
     phone = extracted_field(signals, "phone")
     email = extracted_field(signals, "email")
+    clues = signals.crawl.get("contact_clues") if isinstance(signals.crawl, dict) else []
+    has_direct_contact = has_text(phone) or has_text(email) or bool(clues)
+
+    # On a 1-page early-stopped homepage crawl, an unvisited /contact page is
+    # not proof of a missing funnel when direct contact channels were already found.
+    if not has_contact_page(signals.crawl) and (inspected_count > 1 or not has_direct_contact):
+        points += config.funnel_no_contact_page_points
+        evidence.append("No contact page observed in inspected pages")
+
     if not has_text(phone):
         points += config.funnel_no_phone_points
-        evidence.append("No phone number found on the site")
+        evidence.append("No phone number observed on inspected pages")
     if not has_text(email):
         points += config.funnel_no_email_points
-        evidence.append("No email address found on the site")
+        evidence.append("No email address observed on inspected pages")
 
-    clues = signals.crawl.get("contact_clues") if isinstance(signals.crawl, dict) else []
     if not clues:
         points += config.funnel_no_clues_points
-        evidence.append("No contact clues (form/CTA) detected in the crawl")
+        evidence.append("No contact clues (form/CTA) observed in inspected pages")
 
     return build_opportunity("contact_funnel_improvement", points, evidence, config)
 
@@ -482,7 +512,7 @@ def detect_conversion_optimization(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -547,7 +577,7 @@ def detect_ecommerce_optimization(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     if not ecommerce_detected(signals):
         return None
@@ -581,7 +611,7 @@ def detect_maintenance_opportunity(
     lead_score: Optional[LeadScore],
     config: OpportunityConfig,
 ) -> Optional[Opportunity]:
-    if not has_website(signals):
+    if not has_website(signals) or not fetch_ok(signals):
         return None
     audit = seo_audit(signals)
     points = 0
@@ -591,7 +621,7 @@ def detect_maintenance_opportunity(
         points += config.maint_legacy_cms_points
         evidence.append(f"Active site on {platform(signals)} needs ongoing maintenance")
 
-    if not audit_int(audit, "sitemap_detected") or not audit_int(audit, "robots_txt_detected"):
+    if well_known_probed(audit) and (not audit_int(audit, "sitemap_detected") or not audit_int(audit, "robots_txt_detected")):
         points += config.maint_site_hygiene_points
         evidence.append("Site hygiene gaps (missing sitemap/robots.txt)")
 

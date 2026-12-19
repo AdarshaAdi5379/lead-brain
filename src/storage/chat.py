@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 # Persistence primitives for the grounded chat assistant (chat_sessions +
@@ -95,6 +96,19 @@ def last_session_id(connection: sqlite3.Connection) -> Optional[str]:
         "SELECT session_id FROM chat_sessions ORDER BY updated_at DESC LIMIT 1"
     ).fetchone()
     return str(row[0]) if row is not None else None
+
+
+def count_assistant_messages_since(
+    connection: sqlite3.Connection, *, since: datetime
+) -> int:
+    """Count assistant turns created at or after ``since`` (UTC)."""
+    ref = since if since.tzinfo is not None else since.replace(tzinfo=timezone.utc)
+    cutoff = ref.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    row = connection.execute(
+        "SELECT COUNT(*) FROM chat_messages WHERE role = 'assistant' AND created_at >= ?",
+        (cutoff,),
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
 
 
 def _decode_message(row: sqlite3.Row) -> dict[str, Any]:

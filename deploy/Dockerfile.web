@@ -1,0 +1,34 @@
+ARG BASE_IMAGE=node:22-alpine
+FROM ${BASE_IMAGE} AS deps
+WORKDIR /app/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+
+FROM ${BASE_IMAGE} AS builder
+WORKDIR /app/web
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_OUTPUT_MODE=standalone
+COPY --from=deps /app/web/node_modules ./node_modules
+COPY web ./
+ARG NEXT_PUBLIC_SELF_HOST=0
+ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_SOURCE_URL
+RUN npm run build
+
+FROM ${BASE_IMAGE} AS runner
+WORKDIR /app/web
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 nextjs
+
+COPY --from=builder --chown=nextjs:nodejs /app/web/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/web/.next/static ./.next/static
+USER nextjs
+
+EXPOSE 3000
+
+CMD ["node", "server.js"]

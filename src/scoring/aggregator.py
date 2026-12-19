@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from src.scoring.base import DIMENSIONS, DimensionResult, LeadScore, ScoringInputs
@@ -60,8 +61,13 @@ def score_site_lead(
 
     dimension_reasons = {result.name: list(result.reasons) for result in base}
 
+    has_website = bool((inputs.website_url or "").strip())
     applicable = {result.name for result in base if _is_applicable(result)}
     if not applicable:
+        applicable = set(DIMENSIONS)
+    elif not has_website and dimension_scores.get("contactability", 0) <= 0:
+        # No website AND no contact channels: missing site/contactability are
+        # real disqualifying facts, not absent telemetry to redistribute away.
         applicable = set(DIMENSIONS)
     weighted = sum(
         config.weights.get(name, 0.0) * dimension_scores[name]
@@ -76,6 +82,11 @@ def score_site_lead(
     positive = positive[: config.top_reasons_max]
     negative = negative[: config.top_reasons_max]
     visual_result = next(result for result in base if result.name == "visual_presentation")
+    website_audited = bool(
+        has_website
+        and inputs.fetch_ok is not False
+        and (inputs.seo_audit is not None or inputs.crawl is not None or inputs.fetch_ok is True)
+    )
     angle = _outreach_angle(
         final_score=final_score,
         contactable_score=dimension_scores["contactability"],
@@ -83,7 +94,8 @@ def score_site_lead(
         tech_score=dimension_scores["technical_health"],
         visual_score=dimension_scores["visual_presentation"],
         visual_evidence=_is_applicable(visual_result),
-        has_website=bool((inputs.website_url or "").strip()),
+        has_website=has_website,
+        website_audited=website_audited,
         positive_reasons=positive,
         max_reasons=config.top_reasons_max,
     )
@@ -114,6 +126,10 @@ def _priority_label(score: int, config: ScoringConfig) -> str:
     return "Avoid"
 
 
+_POSITIVE_REASON_RE = re.compile(r"\(\+\d|\+\d+\)")
+_NEGATIVE_REASON_RE = re.compile(r"\(\u2212\d|\(-\d")
+
+
 def _split_reasons(
     results: list[DimensionResult],
     dimension_scores: dict[str, int],
@@ -121,9 +137,9 @@ def _split_reasons(
     """Deterministic ranking of reasons.
 
     A reason is positive when it awarded points (contains a "(+N)" marker) or
-    its dimension scored >= 35; everything else (missing-signal notes,
-    penalties) is negative. Ordering is stable: dimension order, then reason
-    order within each dimension.
+    its dimension scored >= 35 (unless the reason itself is a missing-signal note,
+    negative condition, or explicit penalty); everything else is negative.
+    Ordering is stable: dimension order, then reason order within each dimension.
     """
     positive: list[str] = []
     negative: list[str] = []
@@ -131,7 +147,13 @@ def _split_reasons(
     for result in results:
         score = dimension_scores[result.name]
         for reason in result.reasons:
-            if "(+)" in reason or score >= 35:
+            if (
+                reason in AVAILABILITY_NOTES
+                or _NEGATIVE_REASON_RE.search(reason)
+                or reason.startswith("No ")
+            ):
+                negative.append(reason)
+            elif _POSITIVE_REASON_RE.search(reason) or score >= 35:
                 positive.append(reason)
             else:
                 negative.append(reason)
@@ -148,6 +170,7 @@ def _outreach_angle(
     visual_score: int,
     visual_evidence: bool,
     has_website: bool,
+    website_audited: bool = True,
     positive_reasons: list[str],
     max_reasons: int,
 ) -> str:
@@ -155,12 +178,18 @@ def _outreach_angle(
     if not has_website:
         if contactable_score >= 50:
             return (
-                "No website found, but the business is active and contactable. "
+                "No website listed. Confirm whether the business already has one. "
                 "Propose a simple, modern website that builds on their existing presence."
             )
         return (
-            "No website found and limited contact channels. "
+            "No website listed and limited contact channels. Verify website availability. "
             "Try to establish contact first, then position a starter website."
+        )
+
+    if not website_audited:
+        return (
+            "Listed website could not be audited (unreachable, blocked, parked, or unverified). "
+            "Verify the business website manually before pitching site improvements."
         )
 
     if visual_evidence and visual_score < 40:

@@ -16,7 +16,7 @@ class ChatConfig:
     # Master switch: when off, the chat page is unavailable.
     enabled: bool = True
     # Synthesis backend: "auto" | "ollama" | "openai" | "none".
-    llm_backend: str = "auto"
+    llm_backend: str = "none"
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2"
     openai_compatible_base_url: str = "http://localhost:1234/v1"
@@ -43,7 +43,7 @@ def from_settings(module: Any = settings_module) -> ChatConfig:
     """Build a ChatConfig from the environment-backed settings module."""
     return ChatConfig(
         enabled=bool(getattr(module, "CHAT_ENABLED", True)),
-        llm_backend=str(getattr(module, "CHAT_LLM_BACKEND", "auto")).strip().lower(),
+        llm_backend=str(getattr(module, "CHAT_LLM_BACKEND", "none")).strip().lower(),
         ollama_base_url=str(
             getattr(module, "CHAT_OLLAMA_BASE_URL", "http://localhost:11434")
         ).rstrip("/"),

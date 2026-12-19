@@ -6,6 +6,11 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup, Tag
 
+try:
+    from selectolax.lexbor import LexborHTMLParser  # type: ignore
+except Exception:  # pragma: no cover
+    LexborHTMLParser = None  # type: ignore
+
 # Non-HTML assets and downloads we never audit.
 IGNORED_EXTENSIONS = {
     ".pdf",
@@ -45,8 +50,9 @@ SKIPPED_SCHEMES = {"mailto", "tel", "javascript", "data", "ftp", "file"}
 
 @dataclass(frozen=True)
 class Link:
-    url: str  # absolute, normalized (no fragment)
+    url: str  # normalized dedupe key (lowercase host + path, no fragment/query)
     text: str  # trimmed anchor text (may be empty)
+    fetch_url: str = ""  # case-preserving path URL for case-sensitive servers (M-14)
 
 
 def _host_key(hostname: str) -> str:
@@ -82,16 +88,29 @@ def extract_internal_links(html: str, base_url: str) -> list[Link]:
       extensions, and pure-fragment links.
     - Normalizes and de-duplicates, preserving first-seen order.
     """
-    soup = BeautifulSoup(html or "", "html.parser")
     base_netloc = _host_key(urlparse(base_url).hostname or "")
 
     links: list[Link] = []
     seen: set[str] = set()
 
-    for tag in soup.find_all("a", href=True):
-        if not isinstance(tag, Tag):
-            continue
-        href = (tag.get("href") or "").strip()
+    if LexborHTMLParser is not None:
+        tree = LexborHTMLParser(html or "")
+        raw_anchors = [
+            (
+                (tag.attributes.get("href") or "").strip(),
+                re.sub(r"\s+", " ", tag.text(separator=" ") or "").strip(),
+            )
+            for tag in tree.css("a[href]")
+        ]
+    else:
+        soup = BeautifulSoup(html or "", "html.parser")
+        raw_anchors = [
+            ((tag.get("href") or "").strip(), _clean_anchor(tag))
+            for tag in soup.find_all("a", href=True)
+            if isinstance(tag, Tag)
+        ]
+
+    for href, anchor_text in raw_anchors:
         if not href:
             continue
 
@@ -119,6 +138,10 @@ def extract_internal_links(html: str, base_url: str) -> list[Link]:
             continue
         seen.add(normalized)
 
-        links.append(Link(url=normalized, text=_clean_anchor(tag)))
+        raw_path = parsed.path or "/"
+        if raw_path != "/":
+            raw_path = raw_path.rstrip("/") or "/"
+        fetch_url = urlunparse((parsed.scheme, (parsed.netloc or "").lower(), raw_path, "", "", ""))
+        links.append(Link(url=normalized, text=anchor_text, fetch_url=fetch_url))
 
     return links

@@ -25,10 +25,12 @@ class GeocodeResult:
     country: Optional[str]
     place_id: str
     raw: dict[str, Any]
+    boundary_geojson: Optional[dict[str, Any]] = None
+    alt_names: tuple[str, ...] = ()
 
 
 _harness = HttpBackoff(
-    delay=NOMINATIM_DELAY_SECONDS,
+    delay=max(1.0, NOMINATIM_DELAY_SECONDS),
     max_retries=NOMINATIM_MAX_RETRIES,
     backoff=2.0,
 )
@@ -54,6 +56,36 @@ def _parse_entry(entry: dict[str, Any]) -> Optional[GeocodeResult]:
     parts = [p.strip() for p in display_name.split(",") if p.strip()]
     country = parts[-1] if parts else None
 
+    raw_geo = entry.get("geojson")
+    boundary_geojson = (
+        raw_geo
+        if isinstance(raw_geo, dict) and raw_geo.get("type") in {"Polygon", "MultiPolygon"} and raw_geo.get("coordinates")
+        else None
+    )
+
+    alt_candidates: list[str] = []
+    if parts:
+        alt_candidates.append(parts[0])
+    if entry.get("name"):
+        alt_candidates.append(str(entry["name"]))
+    namedetails = entry.get("namedetails")
+    if isinstance(namedetails, dict):
+        for k, v in namedetails.items():
+            if not v:
+                continue
+            if k in {"name", "official_name", "short_name", "alt_name", "loc_name", "int_name"} or k.startswith("name:"):
+                for chunk in str(v).split(";"):
+                    chunk = chunk.strip()
+                    if chunk:
+                        alt_candidates.append(chunk)
+    address_info = entry.get("address")
+    if isinstance(address_info, dict):
+        for field in ("city", "town", "municipality", "county", "state_district", "city_district"):
+            val = address_info.get(field)
+            if val and str(val).strip():
+                alt_candidates.append(str(val).strip())
+    alt_names = tuple(dict.fromkeys(c.strip() for c in alt_candidates if c and c.strip()))
+
     return GeocodeResult(
         lat=lat,
         lon=lon,
@@ -62,6 +94,8 @@ def _parse_entry(entry: dict[str, Any]) -> Optional[GeocodeResult]:
         country=country,
         place_id=str(entry.get("place_id") or entry.get("osm_id") or ""),
         raw=entry,
+        boundary_geojson=boundary_geojson,
+        alt_names=alt_names,
     )
 
 
@@ -108,12 +142,23 @@ def geocode(location: str) -> Optional[GeocodeResult]:
     if not location:
         raise ProviderError("Empty location. Provide something like 'Austin, TX'.")
 
-    key = cache_key("geocode", location)
+    key = cache_key("geocode_v2", location)
     cached = _cache.get(key)
     if cached is not None:
-        return _parse_entry(cached)
+        return _parse_entry(cached.get("raw") or cached)
 
-    results = _request_json(NOMINATIM_URL, {"format": "jsonv2", "q": location, "limit": 1})
+    results = _request_json(
+        NOMINATIM_URL,
+        {
+            "format": "jsonv2",
+            "q": location,
+            "limit": 1,
+            "addressdetails": 1,
+            "namedetails": 1,
+            "polygon_geojson": 1,
+            "polygon_threshold": 0.002,
+        },
+    )
     result = _from_response(results)
     if result is not None:
         _cache.set(key, _serialize(result))
@@ -125,7 +170,7 @@ def reverse_geocode(lat: float, lon: float) -> Optional[GeocodeResult]:
     key = cache_key("reverse", float(lat), float(lon))
     cached = _cache.get(key)
     if cached is not None:
-        return _parse_entry(cached)
+        return _parse_entry(cached.get("raw") or cached)
 
     results = _request_json(
         NOMINATIM_REVERSE_URL,

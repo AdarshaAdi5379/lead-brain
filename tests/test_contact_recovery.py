@@ -280,7 +280,7 @@ class TestUpsertPreservation(unittest.TestCase):
     def _row(self, key: str) -> sqlite3.Row:
         return self.connection.execute(
             "SELECT phone, email, phone_source, email_source FROM leads"
-            " WHERE website_url_normalized = ?",
+            " WHERE business_id = ?",
             (key,),
         ).fetchone()
 

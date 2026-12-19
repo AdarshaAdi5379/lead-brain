@@ -78,7 +78,8 @@ class VisualConfig:
     # --- additional layout / conversion signals ---
     # Sparse: ink ratio below this on a desktop page -> too little content.
     sparse_max_ink: float = 0.05
-    sparse_penalty: float = 4.0
+    sparse_penalty: float = 22.0
+    sparse_excellent_cap: int = 75
     # Text-heavy: high word count with very few images -> wall-of-text.
     text_heavy_min_words: int = 600
     text_heavy_max_images: int = 2
@@ -90,6 +91,13 @@ class VisualConfig:
     # Long scroll: page height exceeds this many viewport heights.
     long_scroll_factor: float = 3.0
     long_scroll_penalty: float = 4.0
+    # DOM / WCAG quality probes captured during Chromium screenshot pass.
+    broken_images_min: int = 1
+    broken_images_penalty: float = 8.0
+    min_readable_font_px: float = 12.0
+    small_font_penalty: float = 5.0
+    dom_low_contrast_min: int = 2
+    dom_low_contrast_penalty: float = 6.0
 
 
 def from_settings(settings: object, defaults: Optional[VisualConfig] = None) -> VisualConfig:

@@ -323,12 +323,38 @@ def outreach_potential(
     """Bias dimension: contactable leads with visible room for improvement."""
     reasons: list[str] = []
     points = 0
+    has_website = has_text(inputs.website_url)
+    contactable_score = dimension_scores.get("contactability", 0)
 
-    if dimension_scores.get("contactability", 0) >= config.outreach_contactable_min:
+    # A lead with neither a website nor any contact channel cannot be audited
+    # or contacted; it must not receive positive outreach-potential bias.
+    if not has_website and contactable_score <= 0:
+        return DimensionResult(
+            name="outreach_potential",
+            score=0,
+            reasons=("Limited outreach signals available",),
+        )
+
+    if contactable_score >= config.outreach_contactable_min:
         points += config.outreach_contactable_points
         reasons.append(f"Business is contactable (+{config.outreach_contactable_points})")
-    has_known_business = has_text(inputs.business_name) or has_text(inputs.category) or has_text(inputs.website_url)
-    if has_known_business and (
+    has_known_business = has_text(inputs.business_name) or has_text(inputs.category) or has_website
+    website_audited = bool(
+        has_website
+        and inputs.fetch_ok is not False
+        and (inputs.seo_audit is not None or inputs.crawl is not None or inputs.fetch_ok is True)
+    )
+    if has_website and not website_audited:
+        reasons.append("Website audit unavailable; improvement potential unverified")
+    elif not has_website and has_known_business:
+        confidence = (inputs.extracted or {}).get("website_confidence")
+        bonus = {"strong_absence": config.outreach_improvement_points,
+                 "probable_absence": config.outreach_improvement_points // 2}.get(confidence, 0)
+        points += bonus
+        reasons.append({"strong_absence": "Strong evidence of a retired or parked site",
+                        "probable_absence": "Probably no standalone website"}.get(
+                            confidence, "Website presence inconclusive") + f" (+{bonus})")
+    elif has_known_business and website_audited and (
         dimension_scores.get("technical_health", 100) < config.outreach_improvement_max
         or dimension_scores.get("seo_health", 100) < config.outreach_improvement_max
     ):
@@ -339,9 +365,9 @@ def outreach_potential(
     ):
         points += config.outreach_active_points
         reasons.append(f"Real, active business presence (+{config.outreach_active_points})")
-    if has_text(inputs.website_url) and (has_services_page(inputs.crawl) or has_text(inputs.category)):
+    if website_audited and (has_services_page(inputs.crawl) or has_text(inputs.category)):
         points += config.outreach_service_site_points
-        reasons.append(f"Service business with a website (+{config.outreach_service_site_points})")
+        reasons.append(f"Service business with a verified website (+{config.outreach_service_site_points})")
 
     if not reasons:
         reasons.append("Limited outreach signals available")

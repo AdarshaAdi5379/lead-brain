@@ -42,13 +42,18 @@ def extract_contact_signals(
     email_best = pick_best_email(email_candidates, page_url)
     phone_best = pick_best_phone(phone_candidates)
 
+    seen_social_keys = {u.split("://", 1)[-1].rstrip("/").lower() for u in social_order}
     for raw_url in structured.get("same_as") or []:
-        keyword = classify_social_url(raw_url)
-        normalized = normalize_absolute_url(raw_url, page_url)
+        normalized = normalize_absolute_url(raw_url, None)
+        if not normalized:
+            continue
+        keyword = classify_social_url(normalized)
         if keyword and not social_map.get(keyword):
-            social_map[keyword] = normalized or normalize_absolute_url(raw_url, None) or raw_url
-        if normalized and normalized not in social_order:
+            social_map[keyword] = normalized
+        dedupe_key = normalized.split("://", 1)[-1].rstrip("/").lower()
+        if dedupe_key not in seen_social_keys:
             social_order.append(normalized)
+            seen_social_keys.add(dedupe_key)
 
     service_areas = structured.get("service_areas") or []
     social_urls = [url for url in social_order if url]

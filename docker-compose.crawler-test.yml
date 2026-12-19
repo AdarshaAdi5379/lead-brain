@@ -1,0 +1,8 @@
+# Explicit offline fixture override. Never include this file in production.
+services:
+  egress:
+    environment:
+      EGRESS_TEST_FIXTURE_PORT: "18080"
+  crawler:
+    environment:
+      CRAWLER_SERVICE_ENGINE: http

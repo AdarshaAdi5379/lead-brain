@@ -42,6 +42,7 @@ def replace_visual_audit(
     lead_id: int,
     site: dict[str, Any],
     pages: list[dict[str, Any]],
+    *, commit: bool = True,
 ) -> int:
     """Deterministically store one visual audit per lead (delete-then-insert).
 
@@ -150,7 +151,8 @@ def replace_visual_audit(
             },
         )
 
-    connection.commit()
+    if commit:
+        connection.commit()
     return audit_id
 
 

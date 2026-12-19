@@ -1,0 +1,15 @@
+# Fixture-only overlay, after security-test.yml. Never deploy this host source mount.
+services:
+  crawler:
+    image: lead-crawl4ai-security-test
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.security-test
+      args:
+        BASE_IMAGE: lead-crawler-crawl4ai
+    environment:
+      PHASE4_CRAWL4AI_PROBE: "1"
+      CRAWL4_AI_BASE_DIRECTORY: /tmp/lead-crawl4ai
+      CRAWL4AI_NO_CLOUD_NOTICE: "1"
+    volumes:
+      - ./src:/app/src:ro

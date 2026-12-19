@@ -28,6 +28,8 @@ SIGNAL_TEXT_HEAVY = "text_heavy"
 SIGNAL_MOBILE_NO_CTA = "mobile_no_cta"
 SIGNAL_CONTACT_VISIBLE = "contact_visible"
 SIGNAL_LONG_SCROLL = "long_scroll"
+SIGNAL_BROKEN_IMAGES = "broken_images"
+SIGNAL_SMALL_FONT = "small_font"
 
 _MODERN_FRAMEWORKS = (
     "react",
@@ -190,12 +192,13 @@ def detect_signals(
         )
 
     if variant != VARIANT_MOBILE and metrics.ink_ratio < config.sparse_max_ink:
+        confidence = "high" if metrics.ink_ratio < 0.03 else "medium"
         signals.append(
             _signal(
                 SIGNAL_SPARSE,
                 "Page appears sparse: very little visible content",
                 "issue",
-                "low",
+                confidence,
                 config.sparse_penalty,
                 (f"ink_ratio={metrics.ink_ratio:.2f}",),
                 config,
@@ -252,8 +255,59 @@ def detect_signals(
             )
         )
 
+    broken_images = probe.get("broken_images")
+    if isinstance(broken_images, int) and broken_images >= config.broken_images_min:
+        signals.append(
+            _signal(
+                SIGNAL_BROKEN_IMAGES,
+                f"Broken images rendered on page ({broken_images})",
+                "issue",
+                "high",
+                config.broken_images_penalty,
+                (f"broken_images={broken_images}",),
+                config,
+            )
+        )
+
+    body_font_px = probe.get("body_font_px")
+    if (
+        isinstance(body_font_px, (int, float))
+        and body_font_px > 0
+        and float(body_font_px) < config.min_readable_font_px
+    ):
+        signals.append(
+            _signal(
+                SIGNAL_SMALL_FONT,
+                f"Small body font size ({float(body_font_px):.1f}px) hurts readability",
+                "issue",
+                "medium",
+                config.small_font_penalty,
+                (f"body_font_px={float(body_font_px):.1f}",),
+                config,
+            )
+        )
+
+    dom_low_contrast = probe.get("low_contrast_text")
+    if (
+        isinstance(dom_low_contrast, int)
+        and dom_low_contrast >= config.dom_low_contrast_min
+        and not any(sig.name == SIGNAL_LOW_CONTRAST for sig in signals)
+    ):
+        signals.append(
+            _signal(
+                SIGNAL_LOW_CONTRAST,
+                f"Text elements fail WCAG AA contrast ({dom_low_contrast} sampled)",
+                "issue",
+                "medium",
+                config.dom_low_contrast_penalty,
+                (f"low_contrast_text={dom_low_contrast}",),
+                config,
+            )
+        )
+
     # --- Strengths ---
-    if config.brand_diversity_min <= palette_size <= config.brand_diversity_max:
+    has_substantial_ink = metrics.ink_ratio >= config.hierarchy_min_ink
+    if has_substantial_ink and config.brand_diversity_min <= palette_size <= config.brand_diversity_max:
         if metrics.contrast_std >= config.contrast_min_std:
             confidence = "high" if modern_evidence else "medium"
             signals.append(
@@ -268,7 +322,7 @@ def detect_signals(
                 )
             )
 
-    if metrics.dominant_share >= config.brand_dominant_min_share and palette_size >= 2:
+    if has_substantial_ink and metrics.dominant_share >= config.brand_dominant_min_share and palette_size >= 2:
         signals.append(
             _signal(
                 SIGNAL_STRONG_BRAND,
@@ -311,7 +365,12 @@ def detect_signals(
             )
         )
 
-    if variant == VARIANT_MOBILE and not bool(probe.get("horizontal_overflow")):
+    if (
+        variant == VARIANT_MOBILE
+        and "horizontal_overflow" in probe
+        and not bool(probe.get("horizontal_overflow"))
+        and metrics.ink_ratio >= config.sparse_max_ink
+    ):
         if metrics.ink_ratio <= config.mobile_cramped_ink:
             signals.append(
                 _signal(

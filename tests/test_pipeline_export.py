@@ -85,6 +85,25 @@ class TestPipelineExport(unittest.TestCase):
         for column in CONTACT_COLUMNS:
             self.assertEqual(row[column], "", f"{column} should render empty")
 
+    def test_shared_website_rows_keep_their_own_scores(self) -> None:
+        first = self.db.add_lead(name="North branch", website="https://shared.example", score=70)
+        self.db.add_score(first, final_score=71, angle="North-specific recommendation")
+        second = self.db.add_lead(name="South branch", website="https://shared.example", score=70)
+        self.db.add_score(second, final_score=42, angle="South-specific recommendation")
+        rows, _ = self._export()
+        by_name = {row["business_name"]: row for row in rows}
+        self.assertEqual(by_name["North branch"]["final_score"], "71")
+        self.assertEqual(by_name["South branch"]["final_score"], "42")
+        self.assertEqual(by_name["North branch"]["recommendation"], "North-specific recommendation")
+        self.assertEqual(by_name["South branch"]["recommendation"], "South-specific recommendation")
+
+    def test_website_less_lead_exports_its_own_score(self) -> None:
+        lead_id = self.db.add_lead(name="No site business", website=None, score=70)
+        self.db.add_score(lead_id, final_score=63, angle="A specific recommendation")
+        rows, _ = self._export()
+        self.assertEqual(rows[0]["final_score"], "63")
+        self.assertEqual(rows[0]["recommendation"], "A specific recommendation")
+
 
 if __name__ == "__main__":
     unittest.main()

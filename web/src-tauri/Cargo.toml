@@ -1,0 +1,17 @@
+[package]
+name = "lead-brain-desktop"
+version = "1.0.0"
+description = "Lead-Brain Desktop client (SaaS + local BYOK workspace)"
+edition = "2021"
+
+[lib]
+name = "lead_brain_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

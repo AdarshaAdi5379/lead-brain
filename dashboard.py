@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import sqlite3
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -11,15 +8,30 @@ import streamlit as st
 import streamlit.components.v1 as components
 
 from src.contact.display import CONTACT_FIELDS, group_contact_facts
+from src.services.export_service import (
+    sanitize_csv_cell as _sanitize_csv_cell,
+    write_csv as _write_csv,
+)
+from src.services.lead_service import (
+    LeadFilters,
+    LeadRow,
+    connect_sqlite as _connect,
+    decode_service_areas as _decode_service_areas,
+    distinct_technologies as _distinct_technologies,
+    distinct_values as _distinct_values,
+    fetch_leads as _fetch_leads,
+    filter_and_sort_leads,
+    lead_as_dict as _as_dict,
+    lead_label_and_score as _bundle_lead_label_and_score,
+    load_distinct_facets,
+    load_leads_bundle,
+    load_seo_page_audits,
+    load_visual_page_audits,
+    opportunity_summary as _bundle_opportunity_summary,
+    save_lead_actions,
+    update_lead_actions as _update_lead_actions,
+)
 from src.settings import DB_PATH
-from src.storage.db import init_db
-from src.storage.opportunities import opportunities_by_lead as lead_opportunities_by_lead
-from src.storage.scores import scores_by_lead as lead_scores_by_lead
-from src.storage.seo import audits_by_lead as seo_audits_by_lead
-from src.storage.seo import page_audits_for_audit
-from src.storage.technologies import detections_by_lead
-from src.storage.visual import audits_by_lead as visual_audits_by_lead
-from src.storage.visual import page_audits_for_audit as visual_page_audits_for_audit
 
 try:
     from dotenv import load_dotenv  # type: ignore
@@ -71,52 +83,19 @@ except Exception:  # pragma: no cover
 
 
 try:  # Optional (local Excel CRM workbook, Phase 18)
-    from src.crm.service import CrmService
+    from src.crm.service import (
+        CrmService,
+        apply_crm_edits,
+        crm_filter_options,
+        extract_crm_records as _crm_records,
+        filter_crm_rows as _crm_filter_rows,
+    )
 except Exception:  # pragma: no cover
     CrmService = None  # type: ignore
-
-
-@dataclass(frozen=True)
-class LeadRow:
-    id: int
-    business_name: Optional[str]
-    phone: Optional[str]
-    email: Optional[str]
-    website_url: Optional[str]
-    platform: Optional[str]
-    complexity: Optional[str]
-    load_speed: Optional[str]
-    city: Optional[str]
-    state: Optional[str]
-    category: Optional[str]
-    score: Optional[int]
-    priority: Optional[str]
-    extraction_success: bool
-    extracted_at: Optional[str]
-    last_error: Optional[str]
-    outreach_sent: bool
-    outreach_sent_at: Optional[str]
-    notes: Optional[str]
-    owner_name: Optional[str] = None
-    address: Optional[str] = None
-    country: Optional[str] = None
-    opening_hours: Optional[str] = None
-    postal_code: Optional[str] = None
-    facebook_url: Optional[str] = None
-    instagram_url: Optional[str] = None
-    linkedin_url: Optional[str] = None
-    twitter_url: Optional[str] = None
-    youtube_url: Optional[str] = None
-    whatsapp_url: Optional[str] = None
-    contact_page_url: Optional[str] = None
-    contact_form_url: Optional[str] = None
-    google_maps_url: Optional[str] = None
-    service_areas: list[str] = field(default_factory=list)
-    latitude: Optional[float] = None
-    longitude: Optional[float] = None
-    enrichment_status: Optional[str] = None
-    enrichment_source: Optional[str] = None
-    enrichment_confidence: Optional[float] = None
+    apply_crm_edits = None  # type: ignore
+    crm_filter_options = None  # type: ignore
+    _crm_records = None  # type: ignore
+    _crm_filter_rows = None  # type: ignore
 
 
 def main() -> None:
@@ -150,22 +129,13 @@ def main() -> None:
         _render_crm_page(db_path)
         return
 
-    all_rows: list[LeadRow] = []
-    total_db_leads = 0
-    tech_by_lead: dict[int, list[dict[str, Any]]] = {}
-    seo_by_lead: dict[int, dict[str, Any]] = {}
-    visual_by_lead: dict[int, dict[str, Any]] = {}
-    score_by_lead: dict[int, dict[str, Any]] = {}
-    opp_by_lead: dict[int, list[dict[str, Any]]] = {}
-    with _connect(db_path) as connection:
-        init_db(connection)
-        all_rows = _fetch_leads(connection)
-        total_db_leads = len(all_rows)
-        tech_by_lead = detections_by_lead(connection)
-        seo_by_lead = seo_audits_by_lead(connection)
-        visual_by_lead = visual_audits_by_lead(connection)
-        score_by_lead = lead_scores_by_lead(connection)
-        opp_by_lead = lead_opportunities_by_lead(connection)
+    bundle = load_leads_bundle(db_path)
+    all_rows = bundle.leads
+    tech_by_lead = bundle.tech_by_lead
+    seo_by_lead = bundle.seo_by_lead
+    visual_by_lead = bundle.visual_by_lead
+    score_by_lead = bundle.score_by_lead
+    opp_by_lead = bundle.opp_by_lead
 
     if not all_rows:
         st.info("No leads found yet. Use the discovery panel in the sidebar to find new leads.")
@@ -283,108 +253,35 @@ def main() -> None:
         "missing_alt": page_missing_alt,
     }
 
-    # Require at least one detection in a selected category.
-    def _has_tech(lead_id: int, categories: list[str]) -> bool:
-        if not categories:
-            return True
-        detections = tech_by_lead.get(lead_id, [])
-        detected = {d.get("category") for d in detections}
-        return bool(detected & set(categories))
-
-    def _has_seo(lead_id: int) -> bool:
-        seo = seo_by_lead.get(lead_id)
-        if not seo:
-            return not (seo_health_filter or min_seo_score > 0)
-        if seo_health_filter and str(seo.get("overall_health")) not in set(seo_health_filter):
-            return False
-        if int(seo.get("site_score") or 0) < min_seo_score:
-            return False
-        return True
-
-    visual_signal_flags = {
-        "pages_with_weak_mobile_signal": visual_weak_mobile,
-        "pages_with_clutter_signal": visual_clutter,
-        "pages_with_weak_cta_signal": visual_weak_cta,
-        "pages_with_strong_brand_signal": visual_strong_brand,
-    }
-
-    def _has_visual(lead_id: int) -> bool:
-        visual = visual_by_lead.get(lead_id)
-        if not visual:
-            return not (
-                visual_health_filter
-                or min_visual_score > 0
-                or any(visual_signal_flags.values())
-            )
-        if visual_health_filter and str(visual.get("visual_health_label")) not in set(visual_health_filter):
-            return False
-        if int(visual.get("visual_score") or 0) < min_visual_score:
-            return False
-        for field, flag in visual_signal_flags.items():
-            if flag and int(visual.get(field) or 0) == 0:
-                return False
-        return True
-
     def _opportunity_summary(lead_id: int) -> tuple[Optional[str], int, Optional[str]]:
-        opportunities = opp_by_lead.get(lead_id) or []
-        top = opportunities[0] if opportunities else None
-        if top is None:
-            return None, 0, None
-        return (
-            str(top.get("label") or top.get("category") or ""),
-            int(top.get("score") or 0),
-            str(top.get("priority") or ""),
-        )
-
-    def _has_opportunity(lead_id: int) -> bool:
-        label, top_score, priority = _opportunity_summary(lead_id)
-        if opp_category_filter:
-            categories = {str(o.get("category")) for o in opp_by_lead.get(lead_id, [])}
-            if not categories & set(opp_category_filter):
-                return False
-        if min_opp_score > 0 and top_score < min_opp_score:
-            return False
-        if opp_priority_filter and (not priority or priority not in set(opp_priority_filter)):
-            return False
-        if not opp_category_filter and not opp_priority_filter and min_opp_score == 0:
-            return True
-        return True
+        return _bundle_opportunity_summary(bundle, lead_id)
 
     def _lead_label_and_score(lead_id: int) -> tuple[str, int]:
-        score_row = score_by_lead.get(lead_id)
-        if score_row:
-            return (
-                str(score_row.get("priority_label") or "Unknown"),
-                int(score_row.get("final_score") or 0),
-            )
-        lead_row = next((r for r in all_rows if r.id == lead_id), None)
-        return (
-            str(lead_row.priority or "Unknown") if lead_row else "Unknown",
-            int(lead_row.score or 0) if lead_row else 0,
-        )
+        return _bundle_lead_label_and_score(bundle, lead_id)
 
-    filtered = [
-        row
-        for row in all_rows
-        if (row.score is not None and row.score >= min_score)
-        and (not priority_filter or (row.priority in set(priority_filter)))
-        and _has_tech(row.id, tech_filter)
-        and _has_seo(row.id)
-        and _has_visual(row.id)
-        and _has_opportunity(row.id)
-    ]
-    if priority_label_filter:
-        filtered = [row for row in filtered if _lead_label_and_score(row.id)[0] in set(priority_label_filter)]
-    if min_final_score > 0:
-        filtered = [row for row in filtered if _lead_label_and_score(row.id)[1] >= min_final_score]
-
-    if sort_by == "Most recent":
-        filtered = sorted(filtered, key=lambda r: r.extracted_at or "", reverse=True)
-    elif sort_by == "Legacy score":
-        filtered = sorted(filtered, key=lambda r: r.score or 0, reverse=True)
-    else:
-        filtered = sorted(filtered, key=lambda r: _lead_label_and_score(r.id)[1], reverse=True)
-    filtered = filtered[:max_rows]
+    filtered = filter_and_sort_leads(
+        bundle,
+        LeadFilters(
+            min_score=min_score,
+            priority=tuple(priority_filter),
+            sort_by=sort_by,
+            max_rows=max_rows,
+            tech_categories=tuple(tech_filter),
+            priority_labels=tuple(priority_label_filter),
+            min_final_score=min_final_score,
+            seo_health=tuple(seo_health_filter),
+            min_seo_score=min_seo_score,
+            visual_health=tuple(visual_health_filter),
+            min_visual_score=min_visual_score,
+            visual_weak_mobile=visual_weak_mobile,
+            visual_clutter=visual_clutter,
+            visual_weak_cta=visual_weak_cta,
+            visual_strong_brand=visual_strong_brand,
+            opp_categories=tuple(opp_category_filter),
+            min_opp_score=min_opp_score,
+            opp_priorities=tuple(opp_priority_filter),
+        ),
+    )
 
     st.subheader("Metrics")
     col1, col2, col3, col4, col5, col6 = st.columns(6)
@@ -551,8 +448,7 @@ def main() -> None:
         sent = st.checkbox("Outreach sent", value=bool(selected.outreach_sent), key=f"sent_{selected.id}")
         notes = st.text_area("Notes", value=selected.notes or "", height=120, key=f"notes_{selected.id}")
         if st.button("Save", key=f"save_{selected.id}"):
-            with _connect(db_path) as connection:
-                _update_lead_actions(connection, selected.id, outreach_sent=sent, notes=notes)
+            save_lead_actions(db_path, selected.id, outreach_sent=sent, notes=notes)
             st.success("Saved.")
             st.rerun()
 
@@ -581,87 +477,6 @@ def main() -> None:
         not_contacted_all = [_as_dict(r) for r in all_rows if not bool(r.outreach_sent)]
         _write_csv(path, not_contacted_all)
         st.success(f"Wrote {path}")
-
-
-def _fetch_leads(connection: sqlite3.Connection) -> list[LeadRow]:
-    rows = connection.execute(
-        """
-        SELECT
-          id, business_name, phone, email, website_url,
-          platform, complexity, load_speed,
-          city, state, category,
-          score, priority, extraction_success,
-          extracted_at, last_error,
-          outreach_sent, outreach_sent_at, notes,
-          owner_name, address, country, opening_hours, postal_code,
-          facebook_url, instagram_url, linkedin_url, twitter_url, youtube_url,
-          whatsapp_url, contact_page_url, contact_form_url, google_maps_url,
-          service_areas_json, latitude, longitude,
-          enrichment_status, enrichment_source, enrichment_confidence
-        FROM leads
-        ORDER BY extracted_at DESC
-        """
-    ).fetchall()
-
-    leads: list[LeadRow] = []
-    for row in rows:
-        leads.append(
-            LeadRow(
-                id=int(row["id"]),
-                business_name=row["business_name"],
-                phone=row["phone"],
-                email=row["email"],
-                website_url=row["website_url"],
-                platform=row["platform"],
-                complexity=row["complexity"],
-                load_speed=row["load_speed"],
-                city=row["city"],
-                state=row["state"],
-                category=row["category"],
-                score=row["score"],
-                priority=row["priority"],
-                extraction_success=bool(row["extraction_success"]),
-                extracted_at=row["extracted_at"],
-                last_error=row["last_error"],
-                outreach_sent=bool(row["outreach_sent"]),
-                outreach_sent_at=row["outreach_sent_at"],
-                notes=row["notes"],
-                owner_name=row["owner_name"],
-                address=row["address"],
-                country=row["country"],
-                opening_hours=row["opening_hours"],
-                postal_code=row["postal_code"],
-                facebook_url=row["facebook_url"],
-                instagram_url=row["instagram_url"],
-                linkedin_url=row["linkedin_url"],
-                twitter_url=row["twitter_url"],
-                youtube_url=row["youtube_url"],
-                whatsapp_url=row["whatsapp_url"],
-                contact_page_url=row["contact_page_url"],
-                contact_form_url=row["contact_form_url"],
-                google_maps_url=row["google_maps_url"],
-                service_areas=_decode_service_areas(row["service_areas_json"]),
-                latitude=row["latitude"],
-                longitude=row["longitude"],
-                enrichment_status=row["enrichment_status"],
-                enrichment_source=row["enrichment_source"],
-                enrichment_confidence=row["enrichment_confidence"],
-            )
-        )
-    return leads
-
-
-def _decode_service_areas(raw_json: object) -> list[str]:
-    """Decode the JSON-encoded service areas column into a plain list."""
-    if not raw_json:
-        return []
-    try:
-        values = json.loads(str(raw_json))
-    except ValueError:
-        return []
-    if not isinstance(values, list):
-        return []
-    return [str(value) for value in values if value]
 
 
 def _render_contact_section(lead: LeadRow) -> None:
@@ -847,7 +662,8 @@ def _render_seo_section(
         return
 
     col_score, col_health, col_pages = st.columns(3)
-    col_score.metric("Site SEO score", f"{seo.get('site_score')}/100")
+    seo_score = seo.get("site_score")
+    col_score.metric("Site SEO score", f"{seo_score}/100" if seo_score is not None else "—")
     col_health.metric("Health", str(seo.get("overall_health") or "—"))
     col_pages.metric("Pages audited", str(seo.get("total_pages_audited") or 0))
 
@@ -857,11 +673,7 @@ def _render_seo_section(
         for issue in summary[:5]:
             st.markdown(f"- {issue.get('reason')}")
 
-    connection = _connect(db_path)
-    try:
-        page_rows = page_audits_for_audit(connection, int(seo["id"]))
-    finally:
-        connection.close()
+    page_rows = load_seo_page_audits(db_path, int(seo["id"]))
     if not page_rows:
         st.caption("No per-page audits stored.")
         return
@@ -915,7 +727,8 @@ def _render_visual_section(
         return
 
     col_score, col_health, col_pages = st.columns(3)
-    col_score.metric("Visual score", f"{visual.get('visual_score')}/100")
+    visual_score = visual.get("visual_score")
+    col_score.metric("Visual score", f"{visual_score}/100" if visual_score is not None else "—")
     col_health.metric("Health", str(visual.get("visual_health_label") or "—"))
     col_pages.metric("Pages audited", str(visual.get("total_pages_audited") or 0))
 
@@ -924,11 +737,7 @@ def _render_visual_section(
         st.markdown("**Summary**")
         st.write(str(summary))
 
-    connection = _connect(db_path)
-    try:
-        page_rows = visual_page_audits_for_audit(connection, int(visual["id"]))
-    finally:
-        connection.close()
+    page_rows = load_visual_page_audits(db_path, int(visual["id"]))
     if not page_rows:
         st.caption("No per-page visual audits stored.")
         return
@@ -1050,62 +859,6 @@ def _render_outreach_section(db_path: Path, lead_id: int) -> None:
         st.warning("; ".join(draft.issues))
 
 
-def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    if not rows:
-        path.write_text("", encoding="utf-8")
-        return
-    if pd is not None:
-        pd.DataFrame(rows).to_csv(path, index=False)
-        return
-    import csv
-
-    fieldnames = sorted({k for row in rows for k in row.keys()})
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
-        for row in rows:
-            writer.writerow(row)
-
-
-def _as_dict(row: LeadRow) -> dict[str, Any]:
-    return {
-        "id": row.id,
-        "business_name": row.business_name,
-        "phone": row.phone,
-        "email": row.email,
-        "website_url": row.website_url,
-        "platform": row.platform,
-        "complexity": row.complexity,
-        "load_speed": row.load_speed,
-        "city": row.city,
-        "state": row.state,
-        "category": row.category,
-        "score": row.score,
-        "priority": row.priority,
-        "extraction_success": row.extraction_success,
-        "extracted_at": row.extracted_at,
-        "last_error": row.last_error,
-        "outreach_sent": row.outreach_sent,
-        "outreach_sent_at": row.outreach_sent_at,
-        "notes": row.notes,
-        "owner_name": row.owner_name,
-        "address": row.address,
-        "country": row.country,
-        "opening_hours": row.opening_hours,
-        "postal_code": row.postal_code,
-        "facebook_url": row.facebook_url,
-        "instagram_url": row.instagram_url,
-        "linkedin_url": row.linkedin_url,
-        "twitter_url": row.twitter_url,
-        "youtube_url": row.youtube_url,
-        "whatsapp_url": row.whatsapp_url,
-        "contact_page_url": row.contact_page_url,
-        "contact_form_url": row.contact_form_url,
-        "google_maps_url": row.google_maps_url,
-        "service_areas": row.service_areas,
-    }
-
-
 def _avg(values: list[int]) -> Optional[float]:
     if not values:
         return None
@@ -1116,42 +869,6 @@ def _ts() -> str:
     return datetime.now().strftime("%Y%m%d_%H%M%S")
 
 
-def _connect(db_path: Path) -> sqlite3.Connection:
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(db_path)
-    connection.row_factory = sqlite3.Row
-    return connection
-
-
-def _update_lead_actions(
-    connection: sqlite3.Connection,
-    lead_id: int,
-    *,
-    outreach_sent: bool,
-    notes: str,
-) -> None:
-    connection.execute(
-        """
-        UPDATE leads
-        SET
-          outreach_sent = ?,
-          outreach_sent_at = CASE
-            WHEN ? = 1 THEN COALESCE(outreach_sent_at, datetime('now'))
-            ELSE NULL
-          END,
-          notes = ?
-        WHERE id = ?
-        """,
-        (
-            1 if outreach_sent else 0,
-            1 if outreach_sent else 0,
-            (notes or "").strip() or None,
-            int(lead_id),
-        ),
-    )
-    connection.commit()
-
-
 def _render_discover_section(db_path: Path) -> None:
     st.sidebar.markdown("---")
     st.sidebar.subheader("Discover New Leads")
@@ -1159,8 +876,12 @@ def _render_discover_section(db_path: Path) -> None:
 
     provider = st.sidebar.selectbox(
         "Discovery source",
-        options=["osm", "google"],
-        format_func=lambda p: "OpenStreetMap (free)" if p == "osm" else "Google Places (deprecated)",
+        options=["osm", "overture", "google"],
+        format_func=lambda p: (
+            "OpenStreetMap (free)"
+            if p == "osm"
+            else ("Overture Maps Places (free)" if p == "overture" else "Google Places (deprecated)")
+        ),
         key="disc_provider",
     )
 
@@ -1198,7 +919,7 @@ def _render_discover_section(db_path: Path) -> None:
             status_placeholder.write(f"Querying {provider.upper()} for businesses...")
             st.session_state["disc_run_started"] = True
 
-            from main import run_discovery_pipeline
+            from src.services.pipeline_service import run_discovery_pipeline
 
             result = run_discovery_pipeline(
                 category=category,
@@ -1206,6 +927,7 @@ def _render_discover_section(db_path: Path) -> None:
                 limit=int(max_leads),
                 min_score_export=30,
                 provider=provider,
+                db_path=db_path,
             )
 
             total = result["total"]
@@ -1295,16 +1017,12 @@ def _render_crm_page(db_path: Path) -> None:
             metric_cols[idx].metric(str(status) or "—", count)
 
     f1, f2, f3, f4, f5 = st.columns(5)
-    statuses = sorted({str(r.get("status") or service.default_status()) for r in rows})
-    priority_labels = sorted({str(r["priority_label"]) for r in rows if r.get("priority_label")})
-    categories = sorted({str(r["category"]) for r in rows if r.get("category")})
-    cities = sorted({str(r["city"]) for r in rows if r.get("city")})
-    assignees = sorted({str(r["assigned_to"]) for r in rows if r.get("assigned_to")})
-    filter_status = f1.multiselect("Status", statuses, default=[], key="crm_f_status")
-    filter_priority = f2.multiselect("Priority label", priority_labels, default=[], key="crm_f_priority")
-    filter_category = f3.multiselect("Category", categories, default=[], key="crm_f_category")
-    filter_city = f4.multiselect("City", cities, default=[], key="crm_f_city")
-    filter_assignee = f5.multiselect("Assigned to", assignees, default=[], key="crm_f_assigned")
+    options = crm_filter_options(rows, default_status=service.default_status())
+    filter_status = f1.multiselect("Status", options["statuses"], default=[], key="crm_f_status")
+    filter_priority = f2.multiselect("Priority label", options["priority_labels"], default=[], key="crm_f_priority")
+    filter_category = f3.multiselect("Category", options["categories"], default=[], key="crm_f_category")
+    filter_city = f4.multiselect("City", options["cities"], default=[], key="crm_f_city")
+    filter_assignee = f5.multiselect("Assigned to", options["assignees"], default=[], key="crm_f_assigned")
 
     filtered = _crm_filter_rows(rows, filter_status, filter_priority, filter_category, filter_city, filter_assignee)
 
@@ -1344,28 +1062,6 @@ def _render_crm_page(db_path: Path) -> None:
         "(status, notes, last contacted, next follow-up, assigned to, best contact "
         "method) are yours — they win on refresh and sync back to the local database."
     )
-
-
-def _crm_filter_rows(
-    rows: list[dict[str, Any]],
-    statuses: list[str],
-    priorities: list[str],
-    categories: list[str],
-    cities: list[str],
-    assignees: list[str],
-) -> list[dict[str, Any]]:
-    def _in(column: str, options: list[str]) -> bool:
-        return not options or str(row.get(column) or "") in options
-
-    return [
-        row
-        for row in rows
-        if _in("status", statuses)
-        and _in("priority_label", priorities)
-        and _in("category", categories)
-        and _in("city", cities)
-        and _in("assigned_to", assignees)
-    ]
 
 
 def _crm_render_editor(
@@ -1419,42 +1115,21 @@ def _crm_render_editor_fallback(
 
 
 def _crm_save_from_editor(service: Any, edited: Any, base_rows: list[dict[str, Any]]) -> None:
-    base_by_id = {int(r["lead_id"]): r for r in base_rows}
-    manual_columns = list(service.manual_columns())
-    updates: list[dict[str, Any]] = []
-    for edit in _crm_records(edited):
-        try:
-            lead_id = int(edit.get("lead_id"))
-        except (TypeError, ValueError):
-            continue
-        base = base_by_id.get(lead_id)
-        if base is None:
-            continue
-        row = dict(base)
-        for column in manual_columns:
-            row[column] = edit.get(column) if edit.get(column) is not None else base.get(column)
-        updates.append(row)
-    if not updates:
+    if apply_crm_edits is None:
+        return
+    result = apply_crm_edits(service, edited, base_rows)
+    if result.updated_count == 0:
         st.warning("Nothing to save — no matching leads in the current view.")
         return
-    ok, issues = service.save(updates)
-    if issues:
-        st.warning("Some cells were normalised: " + "; ".join(issues[:5]))
-    if ok:
-        st.success(f"Saved {len(updates)} lead(s) to the CRM workbook and local database.")
+    if result.issues:
+        st.warning("Some cells were normalised: " + "; ".join(result.issues[:5]))
+    if result.ok:
+        st.success(
+            f"Saved {result.updated_count} lead(s) to the CRM workbook and local database."
+        )
         st.rerun()
     else:
-        st.error("Could not save: " + "; ".join(issues[:5]))
-
-
-def _crm_records(edited: Any) -> list[dict[str, Any]]:
-    if edited is None:
-        return []
-    if isinstance(edited, list):
-        return edited
-    if pd is not None and hasattr(edited, "to_dict"):
-        return edited.astype(object).where(pd.notna(edited), None).to_dict("records")
-    return []
+        st.error("Could not save: " + "; ".join(result.issues[:5]))
 
 
 def _render_map_page(db_path: Path) -> None:
@@ -1646,15 +1321,7 @@ def _render_search_sidebar(service: SearchService) -> None:
     db_path = getattr(service, "_db_path", None)
     if db_path is None:
         return
-    with _connect(db_path) as connection:
-        distinct = {
-            "category": _distinct_values(connection, "category"),
-            "city": _distinct_values(connection, "city"),
-            "state": _distinct_values(connection, "state"),
-            "country": _distinct_values(connection, "country"),
-            "platform": _distinct_values(connection, "platform"),
-        }
-        technologies = _distinct_technologies(connection)
+    distinct, technologies = load_distinct_facets(db_path)
 
     st.sidebar.multiselect("Category", distinct["category"], key="ai_f_category")
     st.sidebar.multiselect("Platform", distinct["platform"], key="ai_f_platform")
@@ -1888,15 +1555,7 @@ def _render_chat_source(source: Any) -> None:
 def _render_chat_sidebar(service: Any) -> None:
     db_path = getattr(service, "_db_path", None)
     if db_path is not None:
-        with _connect(db_path) as connection:
-            distinct = {
-                "category": _distinct_values(connection, "category"),
-                "city": _distinct_values(connection, "city"),
-                "state": _distinct_values(connection, "state"),
-                "country": _distinct_values(connection, "country"),
-                "platform": _distinct_values(connection, "platform"),
-            }
-            technologies = _distinct_technologies(connection)
+        distinct, technologies = load_distinct_facets(db_path)
 
         st.sidebar.subheader("Chat filters")
         st.sidebar.multiselect("Category", distinct["category"], key="chat_f_category")
@@ -1970,22 +1629,6 @@ def _chat_filters() -> dict[str, Any]:
         if int(low) > 0 or int(high) < 100:
             filters[target] = {"min": int(low), "max": int(high)}
     return filters
-
-
-def _distinct_values(connection: sqlite3.Connection, column: str) -> list[str]:
-    rows = connection.execute(
-        f"SELECT DISTINCT {column} FROM leads "
-        f"WHERE {column} IS NOT NULL AND {column} != '' ORDER BY 1"
-    ).fetchall()
-    return [str(row[0]) for row in rows]
-
-
-def _distinct_technologies(connection: sqlite3.Connection) -> list[str]:
-    rows = connection.execute(
-        "SELECT DISTINCT technology_name FROM technology_detections "
-        "WHERE technology_name IS NOT NULL ORDER BY 1"
-    ).fetchall()
-    return [str(row[0]) for row in rows]
 
 
 if __name__ == "__main__":

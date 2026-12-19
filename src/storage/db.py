@@ -17,6 +17,19 @@ CREATE TABLE IF NOT EXISTS scraping_runs (
   total_cost_usd REAL NOT NULL DEFAULT 0.0
 );
 
+CREATE TABLE IF NOT EXISTS intelligence_observations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  value TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  observed_at TEXT,
+  content_hash TEXT NOT NULL,
+  method TEXT NOT NULL,
+  verification_status TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_observations_lead ON intelligence_observations(lead_id, field);
+
 CREATE TABLE IF NOT EXISTS leads (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id INTEGER,
@@ -31,6 +44,9 @@ CREATE TABLE IF NOT EXISTS leads (
 
   website_url TEXT,
   website_url_normalized TEXT NOT NULL,
+  business_id TEXT,
+  workspace_id TEXT,
+  branch_identity TEXT,
 
   platform TEXT,
   complexity TEXT,
@@ -89,7 +105,7 @@ CREATE TABLE IF NOT EXISTS leads (
   FOREIGN KEY (run_id) REFERENCES scraping_runs(run_id) ON DELETE SET NULL
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS ux_leads_website_url_normalized
+CREATE INDEX IF NOT EXISTS ix_leads_website_url_normalized
   ON leads(website_url_normalized);
 
 CREATE TABLE IF NOT EXISTS website_enrichment_cache (
@@ -344,8 +360,9 @@ def connect(db_path: Path) -> sqlite3.Connection:
 
 def init_db(connection: sqlite3.Connection) -> None:
     connection.executescript(SCHEMA_SQL)
-    _apply_migrations(connection)
-    connection.commit()
+    with connection:
+        connection.execute("BEGIN IMMEDIATE")
+        _apply_migrations(connection)
 
 
 def _apply_migrations(connection: sqlite3.Connection) -> None:
@@ -357,6 +374,23 @@ def _apply_migrations(connection: sqlite3.Connection) -> None:
     """
 
     lead_columns = {r["name"] for r in connection.execute("PRAGMA table_info(leads)").fetchall()}
+    if "workspace_id" not in lead_columns:
+        connection.execute("ALTER TABLE leads ADD COLUMN workspace_id TEXT")
+    if "business_id" not in lead_columns:
+        connection.execute("ALTER TABLE leads ADD COLUMN business_id TEXT")
+    if "branch_identity" not in lead_columns:
+        connection.execute("ALTER TABLE leads ADD COLUMN branch_identity TEXT")
+    connection.execute("UPDATE leads SET business_id = lower(hex(randomblob(16))) WHERE business_id IS NULL")
+    connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_leads_business ON leads(business_id)")
+    connection.execute("""CREATE TRIGGER IF NOT EXISTS assign_business_id AFTER INSERT ON leads
+        WHEN NEW.business_id IS NULL BEGIN
+        UPDATE leads SET business_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
+        END""")
+    connection.execute("DROP INDEX IF EXISTS ux_leads_website_url_normalized")
+    connection.execute("""CREATE INDEX IF NOT EXISTS ix_leads_branch_name
+        ON leads(workspace_id, json_extract(branch_identity, '$.business_name'))""")
+    connection.execute("""CREATE INDEX IF NOT EXISTS ix_leads_branch_osm
+        ON leads(workspace_id, json_extract(branch_identity, '$.osm_id'))""")
     if "outreach_sent_at" not in lead_columns:
         connection.execute("ALTER TABLE leads ADD COLUMN outreach_sent_at TEXT")
 
@@ -421,3 +455,13 @@ def _apply_migrations(connection: sqlite3.Connection) -> None:
         connection.execute(
             "ALTER TABLE lead_scores ADD COLUMN visual_presentation_score INTEGER NOT NULL DEFAULT 0"
         )
+
+    if "business_id" not in lead_columns:
+        from types import SimpleNamespace
+        from src.storage.identity import branch_identity
+        from src.storage.evidence import materialize_sqlite
+        for row in connection.execute("SELECT * FROM leads"):
+            connection.execute("UPDATE leads SET branch_identity=? WHERE id=?",
+                               (branch_identity(SimpleNamespace(**dict(row))), row["id"]))
+        for row in connection.execute("SELECT DISTINCT lead_id FROM intelligence_observations"):
+            materialize_sqlite(connection, row[0])

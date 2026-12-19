@@ -41,7 +41,7 @@ class TestScoringStorage(unittest.TestCase):
             normalized = _insert_lead(connection, run_id)
             lead_id = int(
                 connection.execute(
-                    "SELECT id FROM leads WHERE website_url_normalized = ?", (normalized,)
+                    "SELECT id FROM leads WHERE business_id = ?", (normalized,)
                 ).fetchone()["id"]
             )
 
@@ -72,7 +72,7 @@ class TestScoringStorage(unittest.TestCase):
             normalized = _insert_lead(connection, run_id)
             lead_id = int(
                 connection.execute(
-                    "SELECT id FROM leads WHERE website_url_normalized = ?", (normalized,)
+                    "SELECT id FROM leads WHERE business_id = ?", (normalized,)
                 ).fetchone()["id"]
             )
 
@@ -95,7 +95,7 @@ class TestScoringStorage(unittest.TestCase):
             normalized = _insert_lead(connection, run_id)
             lead_id = int(
                 connection.execute(
-                    "SELECT id FROM leads WHERE website_url_normalized = ?", (normalized,)
+                    "SELECT id FROM leads WHERE business_id = ?", (normalized,)
                 ).fetchone()["id"]
             )
             replace_score(connection, lead_id, score_site_lead(strong_site_inputs()))

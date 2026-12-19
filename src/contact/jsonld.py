@@ -5,6 +5,11 @@ from typing import Any, Iterable, Optional
 
 from bs4 import BeautifulSoup
 
+try:
+    import extruct  # type: ignore
+except Exception:  # pragma: no cover
+    extruct = None  # type: ignore
+
 from src.contact.helpers import clean_text
 
 # Schema.org types we treat as business/organization entities. Anything
@@ -30,7 +35,24 @@ _ORG_TYPE_TOKENS = (
     "church",
     "bank",
     "company",
-    "person",
+    "plumber",
+    "electrician",
+    "hvac",
+    "roofing",
+    "locksmith",
+    "contractor",
+    "service",
+    "repair",
+    "dentist",
+    "physician",
+    "attorney",
+    "lawyer",
+    "accounting",
+    "realtor",
+    "moving",
+    "cleaning",
+    "automotive",
+    "homeandconstruction",
 )
 
 _OWNER_ROLES = ("founder", "owner", "employee", "employees", "cofounder", "ceo", "president")
@@ -129,14 +151,15 @@ def _looks_like_entity(item: dict[str, Any]) -> bool:
     """Whether a JSON-LD node plausibly describes a business/organization.
 
     The @type token heuristic covers Organization/LocalBusiness families;
-    as a fallback, nodes carrying contact-ish fields are accepted unless they
-    are clearly page/document chrome (WebPage, Article, Product, ...).
+    Person nodes and page/document chrome (WebPage, Article, Product, ...)
+    are rejected so blog authors or reviewers do not leak contact details.
     """
     if _is_org_type(item.get("@type")):
         return True
     types = item.get("@type") or []
     for raw_type in (types if isinstance(types, list) else [types]):
-        if clean_text(raw_type) and str(raw_type).lower() in _NON_ENTITY_TYPES:
+        name = clean_text(raw_type)
+        if name and (name.lower() in _NON_ENTITY_TYPES or name.lower() == "person"):
             return False
     lowered = {str(key).lower() for key in item}
     return bool(lowered & set(_ENTITY_HINT_FIELDS))
@@ -154,7 +177,12 @@ def _day_name(value: Any) -> Optional[str]:
 
 def _compose_opening_hours(item: dict[str, Any]) -> Optional[str]:
     plain = item.get("openingHours")
-    if clean_text(plain):
+    if isinstance(plain, list):
+        items = [clean_text(entry) for entry in plain]
+        joined = "; ".join(entry for entry in items if entry)
+        if joined:
+            return joined
+    elif clean_text(plain):
         return clean_text(plain)
 
     specs = item.get("openingHoursSpecification")
@@ -181,6 +209,9 @@ def _compose_opening_hours(item: dict[str, Any]) -> Optional[str]:
 
 def _extract_address(item: dict[str, Any]) -> tuple[Optional[str], Optional[str], Optional[str]]:
     address = item.get("address")
+    if isinstance(address, str):
+        cleaned = clean_text(address)
+        return (cleaned, None, None) if cleaned else (None, None, None)
     if not isinstance(address, dict):
         return None, None, None
     parts = [
@@ -224,26 +255,34 @@ def extract_jsonld(html: str) -> dict[str, Any]:
         return result
 
     soup = BeautifulSoup(html or "", "html.parser")
+    found_scripts = False
     for script in soup.find_all("script", type=True):
         script_type = (script.get("type") or "").lower()
         if "ld+json" not in script_type:
             continue
         data = _loads(script.string or script.get_text())
-        for item in _iter_objects(data):
-            if not isinstance(item, dict) or not _looks_like_entity(item):
-                continue
-            _collect_item(item, result)
+        if data is not None:
+            found_scripts = True
+            for item in _iter_objects(data):
+                if not isinstance(item, dict) or not _looks_like_entity(item):
+                    continue
+                _collect_item(item, result)
+    if not found_scripts and extruct is not None and "ld+json" in (html or "").lower():
+        try:
+            extracted = extruct.extract(html, syntaxes=["json-ld"], errors="ignore")
+            for block in extracted.get("json-ld") or []:
+                for item in _iter_objects(block):
+                    if not isinstance(item, dict) or not _looks_like_entity(item):
+                        continue
+                    _collect_item(item, result)
+        except Exception:
+            pass
     return result
 
 
 def _collect_item(item: dict[str, Any], result: dict[str, Any]) -> None:
-    types = item.get("@type") or []
-    type_names = types if isinstance(types, list) else [types]
-
-    # Owner: a Person entity itself, or an explicit founder/owner/employee role.
+    # Owner: an explicit founder/owner/employee role on the business entity.
     owner_name = None
-    if any(clean_text(t).lower() == "person" for t in type_names):
-        owner_name = clean_text(item.get("name"))
     for role in _OWNER_ROLES:
         nested = item.get(role)
         if isinstance(nested, dict):

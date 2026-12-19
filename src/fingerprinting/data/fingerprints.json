@@ -430,6 +430,144 @@
         {"kind": "global", "weight": 25, "pattern": "Shopify\\.shop|Shopify\\.buy", "hint": "Shopify buy globals"},
         {"kind": "script", "weight": 20, "pattern": "cdn\\.shopify\\.com/s/shopify", "hint": "Shopify themes"}
       ]
+    },
+    {
+      "name": "Weebly",
+      "category": "cms",
+      "signals": [
+        {"kind": "generator", "weight": 40, "pattern": "Weebly", "hint": "meta generator = Weebly"},
+        {"kind": "script", "weight": 25, "pattern": "editmysite\\.com|weebly\\.com/weebly", "hint": "Weebly scripts"},
+        {"kind": "html", "weight": 20, "pattern": "weebly\\.com|editmysite\\.com", "hint": "Weebly markup"}
+      ]
+    },
+    {
+      "name": "Framer",
+      "category": "cms",
+      "signals": [
+        {"kind": "generator", "weight": 40, "pattern": "Framer", "hint": "meta generator = Framer"},
+        {"kind": "html", "weight": 25, "pattern": "framerusercontent\\.com|framer\\.com/m/", "hint": "Framer assets"},
+        {"kind": "class", "weight": 15, "pattern": "^framer-", "hint": "Framer classes"}
+      ]
+    },
+    {
+      "name": "GoDaddy Website Builder",
+      "category": "cms",
+      "signals": [
+        {"kind": "generator", "weight": 40, "pattern": "Starfield Technologies|GoDaddy Website Builder", "hint": "GoDaddy generator"},
+        {"kind": "script", "weight": 25, "pattern": "img1\\.wsimg\\.com|secureserver\\.net", "hint": "GoDaddy wsimg scripts"},
+        {"kind": "html", "weight": 20, "pattern": "wsimg\\.com", "hint": "GoDaddy wsimg assets"}
+      ]
+    },
+    {
+      "name": "Duda",
+      "category": "cms",
+      "signals": [
+        {"kind": "script", "weight": 30, "pattern": "irp\\.cdn-website\\.com|multiscreensite\\.com", "hint": "Duda CDN scripts"},
+        {"kind": "html", "weight": 25, "pattern": "cdn-website\\.com|dmBody", "hint": "Duda markup"}
+      ]
+    },
+    {
+      "name": "Elementor",
+      "category": "cms",
+      "signals": [
+        {"kind": "generator", "weight": 35, "pattern": "Elementor", "hint": "Elementor generator"},
+        {"kind": "class", "weight": 25, "pattern": "^elementor-", "hint": "Elementor CSS classes"},
+        {"kind": "script", "weight": 20, "pattern": "/plugins/elementor/", "hint": "Elementor plugin scripts"}
+      ]
+    },
+    {
+      "name": "Divi",
+      "category": "cms",
+      "signals": [
+        {"kind": "generator", "weight": 35, "pattern": "Divi", "hint": "Divi generator"},
+        {"kind": "html", "weight": 25, "pattern": "/themes/Divi/", "hint": "Divi theme path"},
+        {"kind": "class", "weight": 20, "pattern": "^et_pb_", "hint": "Divi builder classes"}
+      ]
+    },
+    {
+      "name": "Square Online",
+      "category": "shopping",
+      "signals": [
+        {"kind": "script", "weight": 30, "pattern": "square\\.site|squareup\\.com/online", "hint": "Square Online scripts"},
+        {"kind": "html", "weight": 25, "pattern": "square\\.site|weeblycloud\\.com", "hint": "Square Online markup"}
+      ]
+    },
+    {
+      "name": "Toast",
+      "category": "shopping",
+      "signals": [
+        {"kind": "html", "weight": 35, "pattern": "toasttab\\.com", "hint": "Toast online ordering link"},
+        {"kind": "script", "weight": 25, "pattern": "toasttab\\.com", "hint": "Toast ordering scripts"}
+      ]
+    },
+    {
+      "name": "BentoBox",
+      "category": "cms",
+      "signals": [
+        {"kind": "html", "weight": 30, "pattern": "getbento\\.com|bentobox", "hint": "BentoBox hospitality platform"},
+        {"kind": "script", "weight": 25, "pattern": "getbento\\.com", "hint": "BentoBox scripts"}
+      ]
+    },
+    {
+      "name": "HubSpot",
+      "category": "analytics",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "js\\.hs-scripts\\.com|js\\.hubspot\\.com|hsforms\\.net", "hint": "HubSpot tracking/forms"},
+        {"kind": "cookie", "weight": 20, "pattern": "__hstc|hubspotutk", "hint": "HubSpot cookies"}
+      ]
+    },
+    {
+      "name": "Calendly",
+      "category": "libraries",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "assets\\.calendly\\.com", "hint": "Calendly embed script"},
+        {"kind": "html", "weight": 25, "pattern": "calendly\\.com/", "hint": "Calendly booking widget"}
+      ]
+    },
+    {
+      "name": "Intercom",
+      "category": "libraries",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "widget\\.intercom\\.io", "hint": "Intercom chat widget"},
+        {"kind": "global", "weight": 20, "pattern": "Intercom", "hint": "Intercom global"}
+      ]
+    },
+    {
+      "name": "Crisp",
+      "category": "libraries",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "client\\.crisp\\.chat", "hint": "Crisp live chat"}
+      ]
+    },
+    {
+      "name": "Tawk.to",
+      "category": "libraries",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "embed\\.tawk\\.to", "hint": "Tawk.to live chat"}
+      ]
+    },
+    {
+      "name": "Plausible",
+      "category": "analytics",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "plausible\\.io/js/", "hint": "Plausible Analytics script"}
+      ]
+    },
+    {
+      "name": "Matomo",
+      "category": "analytics",
+      "signals": [
+        {"kind": "script", "weight": 30, "pattern": "matomo\\.js|piwik\\.js", "hint": "Matomo/Piwik script"},
+        {"kind": "global", "weight": 20, "pattern": "_paq\\.push", "hint": "Matomo tracker"}
+      ]
+    },
+    {
+      "name": "TikTok Pixel",
+      "category": "analytics",
+      "signals": [
+        {"kind": "script", "weight": 35, "pattern": "analytics\\.tiktok\\.com", "hint": "TikTok Pixel script"},
+        {"kind": "global", "weight": 20, "pattern": "ttq\\.track", "hint": "TikTok Pixel global"}
+      ]
     }
   ]
 }

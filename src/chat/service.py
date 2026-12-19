@@ -4,11 +4,14 @@ import logging
 from pathlib import Path
 from typing import Any, Optional
 
-from src.chat.base import ChatResponse, Intent, IntentRoute, RetrievalStrategy, RetrievedContext
+from src.chat.base import ChatMode, ChatResponse, Intent, IntentRoute, RetrievalStrategy, RetrievedContext
 from src.chat.config import ChatConfig, from_settings
 from src.chat.memory import ConversationMemory
 from src.chat.response import ResponseGenerator, make_backend
 from src.chat.retriever import LeadRetriever
+from src.chat.router import is_total_lead_count
+from src.storage.db import connect
+from src.llm.trusted_transport import single_user_inference
 
 logger = logging.getLogger("lead.chat.service")
 
@@ -33,6 +36,7 @@ class ChatService:
 
     # -- public API ----------------------------------------------------------
 
+    @single_user_inference
     def ask(
         self,
         query: str,
@@ -50,15 +54,28 @@ class ChatService:
 
         route = self._route_for(query, lead_id=lead_id)
         memory = self._memory(session_id)
-        try:
-            context = self.retriever.retrieve(route, filters=filters)
-        except Exception as exc:
-            logger.debug("Retrieval failed for %r: %s", query, exc)
-            return self._empty_response(
-                "Retrieval failed for this question; please try a different wording."
-            )
-
-        response = self._generator.generate(route, context, memory=memory)
+        if is_total_lead_count(query) and not filters and lead_id is None:
+            try:
+                connection = connect(self._db_path)
+                try:
+                    count = int(connection.execute("SELECT COUNT(*) FROM leads").fetchone()[0])
+                finally:
+                    connection.close()
+            except Exception as exc:
+                logger.debug("Lead count failed: %s", exc)
+                return self._empty_response("Could not count the leads; please try again.")
+            response = ChatResponse(answer=f"There are {count} leads in the database.",
+                                    mode=ChatMode.RETRIEVAL_SUMMARY, intent=route.intent,
+                                    strategy=RetrievalStrategy.SQL_FILTERS, grounded=True)
+        else:
+            try:
+                context = self.retriever.retrieve(route, filters=filters)
+            except Exception as exc:
+                logger.debug("Retrieval failed for %r: %s", query, exc)
+                return self._empty_response(
+                    "Retrieval failed for this question; please try a different wording."
+                )
+            response = self._generator.generate(route, context, memory=memory)
 
         memory.add(
             role="user",

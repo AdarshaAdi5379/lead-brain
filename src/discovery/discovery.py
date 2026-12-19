@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import csv
+import inspect
 import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from src.discovery.base import BusinessCandidate, get_provider
+from src.discovery.base import BusinessCandidate, OverpassUnavailable, ProviderError, get_provider
 from src.discovery.models import DiscoveryQuery
+from src.discovery.relevance import is_category_relevant
+from src.storage.identity import exact_business_dedupe_key
 from src.storage.normalization import normalize_url_for_dedupe
 from src.url_loader import SeedRow
 
@@ -68,12 +71,21 @@ def _seed_key(seed: SeedRow) -> str:
 
 
 def _candidate_key(candidate: BusinessCandidate) -> str:
+    # A shared website alone does not identify a branch or even one business.
+    # Keep conflicting names and locations separate; missing components remain
+    # distinct from explicit ones instead of guessing that they agree.
+    name = (candidate.business_name or "").strip().casefold()
+    city = (candidate.city or "").strip().casefold()
+    state = (candidate.state or "").strip().casefold()
+    country = (candidate.country or "").strip().casefold()
+    address = (candidate.address or "").strip().casefold()
+    if candidate.osm_id:
+        return f"osm:{candidate.osm_type}:{candidate.osm_id}"
+    postal = (candidate.postal_code or "").strip().casefold()
     if candidate.url:
         url = normalize_url_for_dedupe(candidate.url).rstrip("/")
-        return url or ""
-    name = (candidate.business_name or "").strip().lower()
-    city = (candidate.city or "").strip().lower()
-    identity = "|".join([name, city]).strip("|")
+        return "|".join(("url", url, name, city, state, country, address, postal)) if url else ""
+    identity = "|".join([name, city, state, country, address, postal]).strip("|")
     if identity:
         return f"biz:{identity}"
     if candidate.osm_id:
@@ -88,10 +100,12 @@ def discover_candidates(
     radius: Optional[int] = None,
     limit: Optional[int] = None,
     min_rating: Optional[float] = None,
+    raise_on_error: bool = False,
+    prefer_no_website: bool = False,
 ) -> list[BusinessCandidate]:
     """Run discovery through a named provider and return unique candidates.
 
-    Failed queries are logged and skipped (no crash on a bad single location).
+    Batch callers skip failed queries. Single-query workers can request explicit failures.
     ``min_rating`` filters only when the provider exposes ratings, and batch
     de-duplication uses normalized URL, else business identity.
     """
@@ -99,16 +113,35 @@ def discover_candidates(
 
     results: list[BusinessCandidate] = []
     seen: set[str] = set()
+    seen_exact: set[str] = set()
     candidates = 0
     filtered = 0
     deduped = 0
+
+    search_kwargs: dict[str, object] = {"radius": radius, "limit": limit}
+    if prefer_no_website:
+        try:
+            sig = inspect.signature(provider_instance.search)
+            if "prefer_no_website" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                search_kwargs["prefer_no_website"] = True
+        except (TypeError, ValueError):
+            pass
 
     for query in queries:
         logger.info("Discovery query: category=%r location=%r (provider=%s)",
                     query.category, query.location, provider)
         try:
-            found = provider_instance.search(query, radius=radius, limit=limit)
+            found = provider_instance.search(query, **search_kwargs)
         except Exception as exc:
+            if raise_on_error:
+                if isinstance(exc, OverpassUnavailable):
+                    raise ProviderError(
+                        "Location found, but OpenStreetMap business lookup (Overpass) is unavailable. "
+                        "No websites were crawled. Retry City Discovery later."
+                    ) from exc
+                raise ProviderError("Check the location or retry the search later.") from exc
             logger.warning(
                 "Discovery skipped for category=%r location=%r: %s",
                 query.category,
@@ -119,6 +152,11 @@ def discover_candidates(
 
         for candidate in found:
             candidates += 1
+            relevant, relevance_reason = is_category_relevant(candidate, query.category)
+            if not relevant:
+                filtered += 1
+                logger.info("Discovery filtered %r: %s", candidate.business_name, relevance_reason)
+                continue
             rating = _candidate_rating(candidate)
             if min_rating is not None and rating is not None and rating < min_rating:
                 filtered += 1
@@ -128,8 +166,23 @@ def discover_candidates(
             if key and key in seen:
                 deduped += 1
                 continue
+            exact_key = exact_business_dedupe_key(
+                business_name=candidate.business_name,
+                address=candidate.address,
+                phone=candidate.phone,
+                url=candidate.url,
+                latitude=candidate.latitude,
+                longitude=candidate.longitude,
+                state=candidate.state,
+                country=candidate.country,
+            )
+            if exact_key and exact_key in seen_exact:
+                deduped += 1
+                continue
             if key:
                 seen.add(key)
+            if exact_key:
+                seen_exact.add(exact_key)
 
             results.append(candidate)
 
@@ -155,7 +208,7 @@ def candidate_to_seed(candidate: BusinessCandidate, query: DiscoveryQuery) -> Se
         state=candidate.state or state,
         phone=candidate.phone,
         email=candidate.email,
-        country=candidate.country,
+        country=candidate.country or query.country or None,
         osm_id=candidate.osm_id,
         osm_type=candidate.osm_type,
         latitude=candidate.latitude,
@@ -174,10 +227,13 @@ def discover_to_seeds(
     radius: Optional[int] = None,
     limit: Optional[int] = None,
     min_rating: Optional[float] = None,
+    raise_on_error: bool = False,
+    prefer_no_website: bool = False,
 ) -> list[SeedRow]:
     """Discover candidates and convert them directly into pipeline seed rows."""
     candidates = discover_candidates(
-        queries, provider=provider, radius=radius, limit=limit, min_rating=min_rating
+        queries, provider=provider, radius=radius, limit=limit, min_rating=min_rating,
+        raise_on_error=raise_on_error, prefer_no_website=prefer_no_website,
     )
     # Build a per-category query lookup so candidate conversion is deterministic.
     query_by_category: dict[str, DiscoveryQuery] = {}
@@ -186,7 +242,7 @@ def discover_to_seeds(
 
     seeds: list[SeedRow] = []
     for candidate in candidates:
-        query = query_by_category.get(candidate.category) or DiscoveryQuery(
+        query = (queries[0] if len(queries) == 1 else query_by_category.get(candidate.category)) or DiscoveryQuery(
             category=candidate.category, location=""
         )
         seeds.append(candidate_to_seed(candidate, query))

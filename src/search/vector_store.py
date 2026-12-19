@@ -286,6 +286,172 @@ class ChromaVectorStore(VectorStore):
         return removed
 
 
+class SqliteVecStore(VectorStore):
+    """Optional ``sqlite-vec`` ANN vector store inside the main SQLite DB.
+
+    Keeps the canonical ``lead_embeddings`` table intact and mirrors vectors
+    into a ``lead_vec_embeddings`` ``vec0`` virtual table when the SQLite
+    build supports extension loading and ``sqlite_vec`` is installed.
+    """
+
+    VEC_TABLE = "lead_vec_embeddings"
+
+    def __init__(self, db_path: Path):
+        try:
+            import sqlite_vec  # type: ignore
+        except Exception as exc:  # pragma: no cover - optional dependency
+            raise RuntimeError(f"sqlite-vec is unavailable: {exc}") from exc
+
+        self._db_path = Path(db_path)
+        self._sqlite_vec = sqlite_vec
+        # Probe extension loading immediately so "auto" can fall back cleanly.
+        with self._connect_vec() as connection:
+            connection.execute("SELECT vec_version()").fetchone()
+
+    @contextmanager
+    def _connect_vec(self) -> Iterator[sqlite3.Connection]:
+        connection = search_storage_connect(self._db_path)
+        try:
+            if not hasattr(connection, "enable_load_extension"):
+                raise RuntimeError(
+                    "Python sqlite3 build does not expose enable_load_extension"
+                )
+            connection.enable_load_extension(True)
+            try:
+                self._sqlite_vec.load(connection)
+            finally:
+                connection.enable_load_extension(False)
+            yield connection
+        finally:
+            connection.close()
+
+    def _current_vec_dim(self, connection: sqlite3.Connection) -> Optional[int]:
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            (self.VEC_TABLE,),
+        ).fetchone()
+        if not row or not row["sql"]:
+            return None
+        import re
+
+        match = re.search(r"FLOAT\[(\d+)\]", str(row["sql"]), re.IGNORECASE)
+        return int(match.group(1)) if match else None
+
+    def _ensure_vec_table(self, connection: sqlite3.Connection, dim: int) -> None:
+        current = self._current_vec_dim(connection)
+        if current is not None and current == int(dim):
+            return
+        if current is not None:
+            connection.execute(f"DROP TABLE IF EXISTS {self.VEC_TABLE}")
+        connection.execute(
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS {self.VEC_TABLE} "
+            f"USING vec0(lead_id INTEGER PRIMARY KEY, embedding FLOAT[{int(dim)}] distance_metric=cosine)"
+        )
+
+    def upsert(
+        self,
+        *,
+        lead_id: int,
+        vector: list[float],
+        metadata: dict[str, Any],
+        document_text: str,
+        document_hash: str,
+        embedding_hash: str,
+        embedder_id: str,
+    ) -> None:
+        with self._connect_vec() as connection:
+            search_storage.upsert_embedding(
+                connection,
+                lead_id=lead_id,
+                document_hash=document_hash,
+                embedding_hash=embedding_hash,
+                embedder_id=embedder_id,
+                document_text=document_text,
+                metadata=metadata,
+                embedding=vector,
+            )
+            if vector:
+                self._ensure_vec_table(connection, len(vector))
+                blob = self._sqlite_vec.serialize_float32(
+                    [float(value) for value in vector]
+                )
+                connection.execute(
+                    f"DELETE FROM {self.VEC_TABLE} WHERE lead_id = ?",
+                    (int(lead_id),),
+                )
+                connection.execute(
+                    f"INSERT INTO {self.VEC_TABLE}(lead_id, embedding) VALUES (?, ?)",
+                    (int(lead_id), blob),
+                )
+                connection.commit()
+
+    def delete(self, lead_id: int) -> bool:
+        with self._connect_vec() as connection:
+            removed = search_storage.delete_embedding(connection, lead_id)
+            try:
+                connection.execute(
+                    f"DELETE FROM {self.VEC_TABLE} WHERE lead_id = ?",
+                    (int(lead_id),),
+                )
+                connection.commit()
+            except sqlite3.OperationalError:
+                pass
+            return removed
+
+    def query(
+        self, vector: list[float], top_k: int, where: Optional[dict[str, Any]] = None
+    ) -> list[StoredHit]:
+        limit = max(0, int(top_k))
+        if limit == 0 or not vector:
+            return []
+        with self._connect_vec() as connection:
+            dim = self._current_vec_dim(connection)
+            if dim != len(vector):
+                return SqliteVectorStore(self._db_path).query(vector, top_k, where)
+            fetch_k = limit * 5 if where else limit
+            blob = self._sqlite_vec.serialize_float32(
+                [float(value) for value in vector]
+            )
+            rows = connection.execute(
+                f"""
+                SELECT v.lead_id, v.distance, le.metadata_json
+                FROM {self.VEC_TABLE} v
+                JOIN lead_embeddings le ON le.lead_id = v.lead_id
+                WHERE v.embedding MATCH ? AND k = ?
+                ORDER BY v.distance
+                """,
+                (blob, max(1, fetch_k)),
+            ).fetchall()
+        hits: list[StoredHit] = []
+        for row in rows:
+            metadata = search_storage._decode_json(row["metadata_json"], {})
+            if where and not metadata_matches(metadata, where):
+                continue
+            hits.append(
+                StoredHit(
+                    lead_id=int(row["lead_id"]),
+                    similarity=1.0 - float(row["distance"]),
+                )
+            )
+            if len(hits) >= limit:
+                break
+        return hits
+
+    def count(self) -> int:
+        with self._connect_vec() as connection:
+            return search_storage.count_embeddings(connection)
+
+    def clear(self) -> int:
+        with self._connect_vec() as connection:
+            removed = search_storage.clear_embeddings(connection)
+            try:
+                connection.execute(f"DROP TABLE IF EXISTS {self.VEC_TABLE}")
+                connection.commit()
+            except sqlite3.OperationalError:
+                pass
+            return removed
+
+
 def search_storage_connect(db_path: Path) -> sqlite3.Connection:
     """Open a fresh SQLite connection to the leads database (Row factory).
 
@@ -304,14 +470,21 @@ def search_storage_connect(db_path: Path) -> sqlite3.Connection:
 def get_vector_store(config: SearchConfig, db_path: Path) -> VectorStore:
     """Factory for the configured vector store backend.
 
-    "sqlite" always works; "chroma" requires the optional package; "auto"
-    prefers chromadb when importable and falls back to SQLite otherwise.
+    "sqlite" always works; "sqlite_vec" uses sqlite-vec when the Python
+    sqlite3 build allows extension loading; "chroma" requires chromadb;
+    "auto" prefers sqlite-vec, then chromadb, then pure SQLite.
     """
     mode = (config.vector_store or "auto").strip().lower()
     if mode == "sqlite":
         return SqliteVectorStore(db_path)
+    if mode == "sqlite_vec":
+        return SqliteVecStore(db_path)
     if mode == "chroma":
         return ChromaVectorStore(config.chroma_dir, db_path)
+    try:
+        return SqliteVecStore(db_path)
+    except Exception as exc:
+        logger.debug("sqlite-vec unavailable (%s); trying next store", exc)
     try:
         return ChromaVectorStore(config.chroma_dir, db_path)
     except Exception as exc:

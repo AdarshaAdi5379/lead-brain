@@ -12,6 +12,11 @@ from src.enrichment.base import LeadContext
 from src.enrichment.match import score_candidate
 from src.net.url_guard import UnsafeUrlError, validate_public_http_url
 
+try:
+    from curl_cffi.requests import Session as _CurlSession  # type: ignore
+except Exception:  # pragma: no cover
+    _CurlSession = None  # type: ignore
+
 _NOISE_TAGS = ("script", "style", "noscript", "svg", "template", "iframe")
 
 # Cap for the visible-text passed to the matcher (bounds memory).
@@ -31,8 +36,49 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class _CurlResponseAdapter:
+    """Expose urllib-compatible .headers / .read() / .close() over curl_cffi."""
+
+    def __init__(self, session, response) -> None:
+        self._session = session
+        self._response = response
+        self._content: bytes = response.content or b""
+        self.headers = response.headers
+
+    def read(self, size: int = -1) -> bytes:
+        if size is None or size < 0:
+            return self._content
+        return self._content[:size]
+
+    def close(self) -> None:
+        try:
+            self._response.close()
+        except Exception:
+            pass
+        try:
+            self._session.close()
+        except Exception:
+            pass
+
+
 def _open_with_no_redirect(request: urllib.request.Request, timeout_s: float):
     """Single network seam used by fetch_page (tests patch this callable)."""
+    if _CurlSession is not None:
+        headers = dict(request.header_items())
+        session = _CurlSession(impersonate="chrome", allow_redirects=False)
+        try:
+            resp = session.get(request.full_url, headers=headers, timeout=timeout_s)
+        except Exception as exc:
+            session.close()
+            raise urllib.error.URLError(str(exc)) from exc
+        if resp.status_code >= 300:
+            code = int(resp.status_code)
+            err_headers = resp.headers
+            session.close()
+            raise urllib.error.HTTPError(
+                request.full_url, code, f"HTTP {code}", err_headers, None
+            )
+        return _CurlResponseAdapter(session, resp)
     opener = urllib.request.build_opener(_NoRedirectHandler())
     return opener.open(request, timeout=timeout_s)
 
@@ -60,7 +106,7 @@ def _read_html_response(response, url: str, max_bytes: int) -> PageVerification:
         content_type = (response.headers.get("Content-Type") or "").lower()
     except Exception:  # pragma: no cover - defensive header access
         content_type = ""
-    if "html" not in content_type and "xml" not in content_type:
+    if "html" not in content_type:
         return PageVerification(
             url, False, error=f"Non-HTML response ({content_type or 'unknown'})"
         )
@@ -138,7 +184,7 @@ def fetch_page(
             return PageVerification(url, False, error=str(exc)[:300])
 
         try:
-            return _read_html_response(response, url, max_bytes)
+            return _read_html_response(response, current, max_bytes)
         finally:
             try:
                 response.close()

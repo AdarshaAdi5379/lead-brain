@@ -1,0 +1,8 @@
+# Real Chromium acceptance fixture. Retains production container security.
+services:
+  egress:
+    environment:
+      EGRESS_TEST_FIXTURE_PORT: "18080"
+  crawler:
+    environment:
+      BROWSER_ENGINE: patchright

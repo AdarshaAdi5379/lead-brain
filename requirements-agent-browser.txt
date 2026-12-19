@@ -1,0 +1,9 @@
+# Optional container only. 1.x exposes a mandatory Python REPL and is incompatible.
+browser-use==0.11.13
+pydantic-settings==2.15.0
+Crawl4AI==0.9.6
+# Security-reviewed patched dependencies; full resolved set is in the lock.
+anyio==4.16.0
+mcp==2.3.0
+pillow==13.0.0
+pypdf==7.3.1

@@ -269,6 +269,9 @@ def outreach_context_text(context: dict[str, Any]) -> str:
     if seo.get("site_score") is not None:
         lines.append("## SEO")
         lines.append(f"- Score: {seo['site_score']}/100 ({seo.get('overall_health') or 'unknown'})")
+    for issue in context.get("top_seo_issues") or []:
+        if issue:
+            lines.append(f"- SEO issue: {issue}")
 
     visual = context.get("visual") or {}
     if visual.get("visual_score") is not None:
@@ -276,6 +279,9 @@ def outreach_context_text(context: dict[str, Any]) -> str:
         lines.append(
             f"- Score: {visual['visual_score']}/100 ({visual.get('visual_health_label') or 'unknown'})"
         )
+    for issue in context.get("top_visual_issues") or []:
+        if issue:
+            lines.append(f"- Visual issue: {issue}")
 
     opportunity = context.get("opportunity_summary") or {}
     if opportunity.get("top_opportunity"):
@@ -286,6 +292,11 @@ def outreach_context_text(context: dict[str, Any]) -> str:
         services = opportunity.get("recommended_services") or []
         if services:
             lines.append(f"- Recommended services: {', '.join(services)}")
+    for opp in context.get("top_opportunities") or []:
+        label = opp.get("label") if isinstance(opp, dict) else None
+        if label and label != opportunity.get("top_opportunity"):
+            score = opp.get("score")
+            lines.append(f"- Opportunity: {label}" + (f" ({score}/100)" if score is not None else ""))
 
     return "\n".join(lines)
 

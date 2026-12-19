@@ -1,0 +1,38 @@
+{
+  "name": "lead-brain-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --port 3000",
+    "build": "next build",
+    "build:standalone": "NEXT_OUTPUT_MODE=standalone next build",
+    "start": "next start --port 3000",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --test src/lib/__tests__/*.test.ts",
+    "test:e2e": "playwright test",
+    "tauri:dev": "npx @tauri-apps/cli dev",
+    "tauri:build": "npx @tauri-apps/cli build",
+    "cap:sync": "npx @capacitor/cli sync"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "^7.1.0",
+    "@tanstack/react-table": "^8.21.3",
+    "clsx": "^2.1.1",
+    "jose": "^6.2.1",
+    "lucide-react": "^1.0.0",
+    "maplibre-gl": "^5.0.0",
+    "next": "^16.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "tailwind-merge": "^3.0.2"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0"
+  }
+}

@@ -74,7 +74,7 @@ class SearchTestDb:
         run_id: Optional[int] = None,
     ) -> int:
         """Insert a lead row via the normal upsert path; returns its id."""
-        upsert_lead(
+        key = upsert_lead(
             self.connection,
             LeadUpsert(
                 website_url=website,
@@ -91,16 +91,7 @@ class SearchTestDb:
                 source="test",
             ),
         )
-        if website:
-            lead_id = get_lead_id_by_url(
-                self.connection, normalize_url_for_dedupe(website)
-            )
-        else:
-            row = self.connection.execute(
-                "SELECT id FROM leads WHERE business_name = ? ORDER BY id DESC LIMIT 1",
-                (name,),
-            ).fetchone()
-            lead_id = int(row["id"]) if row else None
+        lead_id = get_lead_id_by_url(self.connection, key)
         assert lead_id is not None
         if extracted_at:
             self.connection.execute(

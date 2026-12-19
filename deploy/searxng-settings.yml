@@ -1,0 +1,16 @@
+# The image copies this template to a private tmpfs and replaces the placeholder.
+use_default_settings:
+  engines:
+    keep_only: [yahoo]
+engines:
+  - name: yahoo
+    disabled: false
+server:
+  secret_key: "ultrasecretkey"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+search:
+  formats: [json, html]
+outgoing:
+  request_timeout: 8.0

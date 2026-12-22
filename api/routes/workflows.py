@@ -11,6 +11,7 @@ from sqlalchemy import text
 from api.routes.tasks import _compile, _references
 from api.schemas import ok_response
 from api.security import enforce_job_rate_limit, get_auth_context, require_admin_role
+from src.tasks import assistance
 from src.tasks.contracts import Contract, ManualTask
 from src.tasks.workflows import Preferences, allocate, constrain, preferences, settle, validate_schedule
 from workers.credits import InsufficientCreditsError
@@ -41,7 +42,9 @@ def engine(request):
 @router.get("/task-settings")
 def read_settings(request: Request, ctx=Depends(get_auth_context)):
     with engine(request).connect() as db:
-        return ok_response(dict(config=preferences(db, ctx.workspace_id).model_dump(),
+        return ok_response(dict(local_model=assistance.local_model(), cloud=assistance.cloud_origin(),
+                                used=assistance.daily(db, ctx.workspace_id),
+                                config=preferences(db, ctx.workspace_id).model_dump(),
                                 admin=ctx.role in ("owner", "admin") and bool(ctx.user_id)))
 
 
@@ -50,10 +53,16 @@ def update_settings(body: Preferences, request: Request, ctx=Depends(require_adm
     if not ctx.user_id:
         raise HTTPException(403, "User required.")
     with engine(request).begin() as db:
-        db.execute(text("""INSERT INTO task_settings VALUES (:w,CAST(:c AS jsonb))
-            ON CONFLICT(workspace_id) DO UPDATE SET config=excluded.config"""),
-                   dict(w=ctx.workspace_id, c=body.model_dump_json()))
-    return ok_response(body.model_dump())
+        # Merge under the upsert lock so concurrent partial edits cannot reset privacy limits.
+        config = db.scalar(text("""INSERT INTO task_settings VALUES (:w,CAST(:c AS jsonb))
+            ON CONFLICT(workspace_id) DO UPDATE SET config=task_settings.config || excluded.config
+            RETURNING config"""), dict(w=ctx.workspace_id, c=body.model_dump_json(exclude_unset=True)))
+        updated = Preferences.model_validate(config)
+        if updated.ai_mode == "cloud" and (updated.access != "providers" or not assistance.cloud_origin()):
+            raise HTTPException(422, "Cloud AI requires an approved provider and provider access.")
+        if updated.ai_mode == "local" and not assistance.local_model():
+            raise HTTPException(422, "No local model configured.")
+    return ok_response(updated.model_dump())
 
 
 @router.get("/workflows")

@@ -17,5 +17,7 @@ Lead-Brain added chroot to the unconditional namespace syscall group.
 See docs/licenses/Apache-2.0.txt and docs/PHASE31_SANDBOX.md.
 
 Separate dependencies include Valkey (BSD-3-Clause, Valkey contributors
-and Redis Ltd.) and optional Browser Use (MIT). See docs/licenses/,
-docs/LICENSING.md, docs/phase11-dependencies.tsv and web/package-lock.json.
+and Redis Ltd.), optional Browser Use (MIT), DuckDB (MIT), pypdf
+(BSD-3-Clause) and build-time pip (MIT). See docs/licenses/,
+docs/LICENSING.md, docs/phase11-dependencies.tsv (refreshed 2026-12-22)
+and web/package-lock.json.

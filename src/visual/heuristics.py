@@ -42,7 +42,7 @@ def open_rgb_grid(path: str, max_edge: int) -> Optional[Image.Image]:
     images so callers can degrade gracefully.
     """
     try:
-        with Image.open(path) as image:
+        with Image.open(path, formats=("PNG", "JPEG", "WEBP")) as image:
             if (image.width or 0) * (image.height or 0) > _MAX_DECODED_PIXELS:
                 return None
             if image.width <= 0 or image.height <= 0:

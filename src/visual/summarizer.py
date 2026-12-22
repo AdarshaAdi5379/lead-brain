@@ -17,6 +17,7 @@ from src.visual.config import VisualConfig
 _LLM_MAX_EDGE = 512
 _LLM_JPEG_QUALITY = 70
 _LLM_MAX_TOKENS = 400
+_MAX_DECODED_PIXELS = 30_000_000
 
 _PROMPT = (
     "You are reviewing screenshots of a small business website. "
@@ -74,7 +75,11 @@ def _pick_homepage_images(refs: list[ScreenshotRef], limit: int) -> list[str]:
 def _image_to_jpeg_base64(path: str) -> Optional[str]:
     """Downscaled JPEG base64 payload; None for unreadable images."""
     try:
-        with Image.open(path) as image:
+        with Image.open(path, formats=("PNG", "JPEG", "WEBP")) as image:
+            if (image.width or 0) * (image.height or 0) > _MAX_DECODED_PIXELS:
+                return None
+            if image.width <= 0 or image.height <= 0:
+                return None
             scale = min(1.0, _LLM_MAX_EDGE / max(image.width, image.height))
             width = max(1, int(image.width * scale))
             height = max(1, int(image.height * scale))

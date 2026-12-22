@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import os
 import time
 from dataclasses import asdict
 from pathlib import Path
 
 from src import settings
+from src.sources import search_state
 from src.sources.acquisition import provider_search, providers_for
 from src.discovery._http import cache_key
 from src.discovery.base import ProviderError
@@ -47,18 +49,38 @@ _EXA_FALLBACK_REASONS = frozenset({
 })
 
 
-def _evidence_cache(config) -> DiskCache | None:
-    if config.cache_ttl_days <= 0:
-        return None
-    cache_dir = Path(settings.DISCOVERY_CACHE_DIR) / "qualification_evidence"
-    return DiskCache(cache_dir, ttl_hours=min(24.0, float(config.cache_ttl_days) * 24.0))
+class _VerificationBudget:
+    """Short-lived byte allowance for one qualification batch."""
+    def __init__(self):
+        self.remaining = 32_000_000
+
+    def reserve(self, amount):
+        reserved = min(amount, self.remaining)
+        self.remaining -= reserved
+        return reserved
+
+    def refund(self, amount):
+        self.remaining += amount
+
+
+async def _verification_page(session, url):
+    from bs4 import BeautifulSoup
+    from src.scraping.browser_fetch import FetchResult
+
+    doc, body, _ = await session.fetch(dict(url=url, depth=0, attempts=1))
+    ok = doc["status"] == "retrieved" and doc["media_type"] in {
+        "text/html", "application/xhtml+xml", "text/plain"}
+    html = (doc.get("_rendered") or body).decode("utf8", "replace") if ok else ""
+    text = BeautifulSoup(html, "html.parser").get_text(" ", strip=True) if html else ""
+    status = doc["http_status"] if ok or doc["status"] == "http_error" else None
+    return FetchResult(url, doc["final_url"], ok, status, html, text, None if ok else doc["status"])
 
 
 def _page_cache(config) -> DiskCache | None:
     if config.cache_ttl_days <= 0:
         return None
     cache_dir = Path(settings.DISCOVERY_CACHE_DIR) / "qualification_pages"
-    return DiskCache(cache_dir, ttl_hours=min(24.0, float(config.cache_ttl_days) * 24.0))
+    return DiskCache(cache_dir, ttl_hours=min(search_state.ttl(), float(config.cache_ttl_days) * 24.0))
 
 
 def _merge_hits(first: list[tuple[str, str]], second: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -114,7 +136,6 @@ async def screen(runtime, execution, ws, job, token):
     started = time.monotonic()
     config = from_settings(settings)
     stats = state.setdefault("search", {})
-    evidence_cache = _evidence_cache(config)
     page_cache = _page_cache(config)
     query_memo: dict[tuple[str, str, str], list[tuple[str, str]]] = {}
 
@@ -122,7 +143,7 @@ async def screen(runtime, execution, ws, job, token):
         stats[label] = stats.get(label, 0) + 1
 
     async def run_cached_search(
-        provider_name: str, query_text: str, search_fn, *, scope: str = ""
+        provider_name: str, query_text: str, search_fn, *, scope: str = "", cache_only=False
     ) -> tuple[list[tuple[str, str]], bool]:
         """Run a provider search with in-run deduplication and persistent evidence caching.
 
@@ -135,22 +156,21 @@ async def screen(runtime, execution, ws, job, token):
             count_search("deduped_queries")
             count_search("cache_hits")
             return list(query_memo[memo_key]), True
-        disk_key = cache_key("qual_search_v3", provider_name, norm_q, scope)
-        if evidence_cache is not None:
-            cached = evidence_cache.get(disk_key)
-            if isinstance(cached, list) and all(
-                isinstance(item, list) and len(item) == 2 for item in cached
-            ):
-                restored = [(str(u), str(t)) for u, t in cached]
-                query_memo[memo_key] = restored
+        trace = {}
+        try:
+            results = await asyncio.to_thread(
+                provider_search, provider_name, query_text, config, search_fn,
+                workspace=ws, scope=scope, trace=trace, cache_only=cache_only)
+        finally:
+            if trace.get("requested"):
+                count_search("cache_misses")
+                count_search(provider_name + "_requests")
+            elif trace.get("cached"):
                 count_search("cache_hits")
-                return list(restored), True
-        count_search("cache_misses")
-        results = await asyncio.to_thread(provider_search, provider_name, query_text, config, search_fn)
+        if results is None:
+            return [], False
         query_memo[memo_key] = list(results)
-        if results and evidence_cache is not None:
-            evidence_cache.set(disk_key, [[u, t] for u, t in results])
-        return results, False
+        return results, bool(trace.get("cached"))
 
     def checkpoint(reason="", release=None):
         return execution.checkpoint_screen(ws, job, token, state, summary(state, params, reason), release=release)
@@ -164,13 +184,22 @@ async def screen(runtime, execution, ws, job, token):
         checkpoint(reason, "pause")
         return None
 
+    documents = None
+    if os.environ.get("CRAWLER_RPC_SOCKET"):
+        from src.scraping.document_acquisition import DocumentSession
+        from src.tasks.contracts import Scope
+        documents = DocumentSession(_VerificationBudget(), Scope())
+
     async def fetch(url):
         async def allowed(candidate):
             return (await asyncio.to_thread(validate_worker_url, candidate, resolver=runtime.url_resolver))[0]
         if not await allowed(url):
             return None
-        async with _checked_fetcher(runtime) as client:
-            page = await asyncio.wait_for(client.fetch_fast(url), timeout=25)
+        if documents is not None:
+            page = await asyncio.wait_for(_verification_page(documents, url), timeout=25)
+        else:
+            async with _checked_fetcher(runtime) as client:
+                page = await asyncio.wait_for(client.fetch_fast(url), timeout=25)
         if page.final_url and not await allowed(page.final_url):
             return None
         return page
@@ -199,17 +228,18 @@ async def screen(runtime, execution, ws, job, token):
         enriched_by_url: dict[str, str] = {}
 
         async def _verify_one(target_url: str, snippet: str, *, allow_jina: bool) -> str | None:
-            p_key = cache_key("qual_page_v1", target_url, seed_id)
+            p_key = cache_key(str(ws), "qual_page_v2", target_url, seed_id)
             if page_cache is not None:
                 cached = page_cache.get(p_key)
                 if isinstance(cached, str) and cached:
                     count_search("page_cache_hits")
                     return cached
             extracted = ""
+            page = None
             try:
                 page = await fetch(target_url)
                 count_search("crawler_fetches")
-                if page and page.success and (page.html or page.text):
+                if page and page.success and not page.partial and not page.failure_kind and (page.html or page.text):
                     extracted = extract_profile_evidence(
                         seed_row, page.final_url or target_url, html=page.html or "", text=page.text or ""
                     )
@@ -218,6 +248,8 @@ async def screen(runtime, execution, ws, job, token):
             combined = f"{snippet[:200]} {extracted}".strip()[:2400] if extracted else ""
             if (
                 allow_jina
+                and page and page.success and page.status == 200 and not page.partial
+                and not page.failure_kind and page.final_url == target_url
                 and config.jina_reader
                 and not state.get("jina_rate_limited")
                 and (not combined or not matched(seed_row, combined, city_aliases=city_aliases, expected_country=expected_country))
@@ -400,13 +432,17 @@ async def screen(runtime, execution, ws, job, token):
                 if not (state.get("primary_failed") or primary_unproductive) or not config.exa_mcp:
                     if batch:
                         await asyncio.sleep(1)
-                    for candidate in (p for p in providers_for(config) if p != "exa"):
+                    primary = [p for p in providers_for(config) if p != "exa"]
+                    # Probe all primary caches before spending quota on a miss.
+                    for cached_only, candidate in ((mode, p) for mode in (True, False) for p in primary):
                         primary_provider = provider = candidate
                         try:
                             hits, from_cache = await run_cached_search(
-                                candidate, search, search_evidence, scope=branch_scope)
+                                candidate, search, search_evidence, scope=branch_scope, cache_only=cached_only)
+                            if cached_only and not hits:
+                                continue
                         except SearchUnavailable as exc:
-                            if candidate == "searxng" and "duckduckgo" in providers_for(config):
+                            if candidate != primary[-1]:
                                 count_search(candidate + "_failures")
                                 stats["last_failure"] = str(exc)
                                 continue

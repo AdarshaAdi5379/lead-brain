@@ -34,12 +34,12 @@ def _public(job: dict, spec: ManualTask) -> dict:
     summary = dict(state.get("summary", {}), **state)
     summary.update(checked=job["processed_items"], retrieved=job["processed_items"]-job["failed_items"],
                    remaining_bytes=state.get("remaining"), round=state.get("round", 0))
-    progress = {name: summary[name] for name in ("gap", "queries", "conflicts", "ai_attempts", "strategy", "checked", "retrieved", "remaining_bytes", "reason",
+    progress = {name: summary[name] for name in ("gap", "queries", "conflicts", "ai_attempts", "ai_steps", "highlights", "possible_conflict", "strategy", "checked", "retrieved", "remaining_bytes", "reason",
                                                 "stage", "attempts", "retry_at", "round", "decision", "exports", "deadline",
                                                 "dataset_id", "version", "records", "valid", "parse_failures")
                 if name in summary}
     if "sources" in summary:
-        progress["sources"] = [{k: value for k, value in entry.items() if k in {"provider", "status", "accepted"}}
+        progress["sources"] = [{k: value for k, value in entry.items() if k in {"provider", "status", "accepted", "cached", "requested"}}
                                for entry in summary["sources"]]
     result = {key: job[key] for key in ("id", "status", "total_items", "processed_items",
                                          "failed_items", "created_at", "finished_at")}
@@ -81,11 +81,17 @@ def _compile(body: ManualTask) -> CompiledTask:
         raise HTTPException(422, str(exc)) from exc
 
 
+@router.get("/search-health")
+def search_health(ctx: AuthContext = Depends(get_auth_context)):
+    from src.sources.search_state import snapshot
+    return ok_response(snapshot())
+
+
 @router.get("/capabilities")
 def capabilities(request: Request, ctx: AuthContext = Depends(get_auth_context)):
     container = request.app.state.container
     dispatch = container.can_dispatch_jobs and container.repositories.backend == "postgres"
-    return ok_response(dict(version=1, ai=False, optional_ai=["research"] if dispatch else [],
+    return ok_response(dict(version=1, ai=False, optional_ai=["research", "extract"] if dispatch else [],
                             qualified_search=dispatch and settings.ENRICHMENT_SEARCH_ENABLED,
                             types={name: dispatch and binding is not None for name, binding in REGISTRY.items()}))
 

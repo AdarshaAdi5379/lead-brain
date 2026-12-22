@@ -83,6 +83,7 @@ export default function Home() {
     )
       copy.sources[0].query = value;
     item[key] = value;
+    if (section === "ai") item.destination = value === "optional" ? settings.data?.config.ai_mode : null;
     edit(JSON.stringify(copy, null, 2));
   }
   return (
@@ -139,9 +140,8 @@ export default function Home() {
                 </label>
               )}
             </div>
-            {config?.type === "research" &&
-              Array.isArray(config.sources) &&
-              config.sources.some((s: Row) => s?.type === "search") &&
+            {(config?.type === "research" || config?.type === "extract") &&
+              settings.data?.config.ai_mode !== "disabled" &&
               settings.data?.config.allow_ai &&
               config.ai && (
                 <label className="line">
@@ -156,7 +156,7 @@ export default function Home() {
                       )
                     }
                   />
-                  Request optional AI search strategy when available
+                  Allow {settings.data?.config.ai_mode} AI to review this task’s topic, CSV headers or evidence excerpts
                 </label>
               )}
             <details>

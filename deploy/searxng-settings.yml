@@ -1,8 +1,11 @@
 # The image copies this template to a private tmpfs and replaces the placeholder.
 use_default_settings:
   engines:
-    keep_only: [yahoo]
+    keep_only: [yahoo, bing]
 engines:
+  - name: bing
+    weight: 0.45
+    disabled: false
   - name: yahoo
     disabled: false
 server:

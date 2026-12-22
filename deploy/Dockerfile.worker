@@ -11,6 +11,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt requirements-api.txt requirements-saas.txt ./
+COPY deploy/pip-bootstrap.txt /opt/pip-bootstrap.txt
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/pip-bootstrap.txt
 RUN pip install --no-cache-dir -r requirements-saas.txt && \
     python -m patchright install --with-deps chromium
 

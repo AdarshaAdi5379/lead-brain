@@ -184,6 +184,7 @@ class Completion(Contract):
 
 
 class AIOptions(Contract):
+    destination: Literal["local", "cloud"] | None = None
     mode: Literal["disabled", "optional"] = "disabled"
 
 

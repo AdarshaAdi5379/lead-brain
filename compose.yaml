@@ -15,6 +15,7 @@ x-env: &env
   ARTIFACT_LOCAL_DIR: /app/artifacts
   ARTIFACT_STORE_BACKEND: local
   SEARCH_EMBEDDER: hash
+  TASK_OLLAMA_MODEL: "${TASK_OLLAMA_MODEL:-}"
   CHAT_LLM_BACKEND: none
   LLM_PROVIDER: none
   OPENBLAS_NUM_THREADS: "1"
@@ -41,7 +42,7 @@ services:
       timeout: 3s
       retries: 25
   redis:
-    image: valkey/valkey:8.1-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    image: valkey/valkey:8.1-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
     restart: unless-stopped
     networks: [backend]
     volumes: [redis_data:/data]
@@ -59,7 +60,7 @@ services:
       dockerfile: deploy/Dockerfile.api
       args:
         REQUIREMENTS: requirements-selfhost.lock.txt
-        BASE_IMAGE: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+        BASE_IMAGE: python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
     environment: *env
     command: [alembic, upgrade, head]
     healthcheck: {disable: true}
@@ -70,7 +71,7 @@ services:
     <<: *runtime
     restart: unless-stopped
     networks: [backend, web_api]
-    volumes: [artifacts:/app/artifacts]
+    volumes: [artifacts:/app/artifacts, discovery_cache:/tmp/lead-cache/discovery:ro]
     environment:
       <<: *env
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?missing session key}
@@ -96,6 +97,15 @@ services:
     volumes: [artifacts:/app/artifacts, crawler_rpc:/run/crawler:ro, discovery_cache:/tmp/lead-cache/discovery]
     environment:
       <<: *env
+      BRAVE_STORAGE_ALLOWED: "${BRAVE_STORAGE_ALLOWED:-0}"
+      BRAVE_API_KEY: "${BRAVE_API_KEY:-}"
+      TAVILY_API_KEY: "${TAVILY_API_KEY:-}"
+      SEARCH_CACHE_HOURS: "${SEARCH_CACHE_HOURS:-24}"
+      SEARCH_SEARXNG_DAILY_LIMIT: "${SEARCH_SEARXNG_DAILY_LIMIT:-500}"
+      SEARCH_DUCKDUCKGO_DAILY_LIMIT: "${SEARCH_DUCKDUCKGO_DAILY_LIMIT:-50}"
+      SEARCH_EXA_DAILY_LIMIT: "${SEARCH_EXA_DAILY_LIMIT:-25}"
+      SEARCH_BRAVE_DAILY_LIMIT: "${SEARCH_BRAVE_DAILY_LIMIT:-0}"
+      SEARCH_TAVILY_DAILY_LIMIT: "${SEARCH_TAVILY_DAILY_LIMIT:-0}"
       ENRICHMENT_EXA_MCP: "${ENRICHMENT_EXA_MCP:-0}"
       ENRICHMENT_JINA_READER: "${ENRICHMENT_JINA_READER:-0}"
       ENRICHMENT_SEARXNG_URL: ${ENRICHMENT_SEARXNG_URL:-}
@@ -131,7 +141,7 @@ services:
     extends: {file: docker-compose.saas.yml, service: egress}
     build:
       args:
-        BASE_IMAGE: python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+        BASE_IMAGE: python:3.12-slim-trixie@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
     environment:
       CRAWLER_NETWORK_MODE: built_in_egress
       CRAWLER_UPSTREAM_PROXY_URL: ""
@@ -145,7 +155,7 @@ services:
       dockerfile: deploy/Dockerfile.${CRAWLER_FILE:-crawler}
       target: ${CRAWLER_TARGET:-http}
       args:
-        BASE_IMAGE: python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+        BASE_IMAGE: python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
         CRAWLER_BASE: ${CRAWLER_BASE:-lead-crawler}
     image: ${COMPOSE_PROJECT_NAME}-crawler-${ENGINE_TAG:-http}
     environment:
@@ -184,12 +194,13 @@ services:
       retries: 12
   ollama:
     profiles: [local-ai]
-    image: ollama/ollama:0.18.3@sha256:e305a7b6529c3deada679f07f98ac3222ce668bfc970062f83a5e4e7e15b8f6d
+    image: ${TASK_OLLAMA_IMAGE:-ollama/ollama:0.18.3@sha256:e305a7b6529c3deada679f07f98ac3222ce668bfc970062f83a5e4e7e15b8f6d}
     network_mode: service:worker
     environment:
       OLLAMA_HOST: 127.0.0.1:11434
       OLLAMA_NO_CLOUD: "1"
       OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_KEEP_ALIVE: 2m
     volumes: [ollama_models:/root/.ollama]
     mem_limit: 4g
     cpus: 2

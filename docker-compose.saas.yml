@@ -18,7 +18,7 @@ services:
       retries: 10
 
   redis:
-    image: valkey/valkey:8.1-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    image: valkey/valkey:8.1-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
     command: [valkey-server, --appendonly, "yes", --aof-load-truncated, "no"]
     restart: unless-stopped
     ports:
@@ -165,6 +165,7 @@ services:
       context: .
       dockerfile: deploy/Dockerfile.crawler
     restart: unless-stopped
+    stop_grace_period: 70s
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -197,6 +198,7 @@ services:
       CRAWLER_MAX_DECOMPRESSED_BYTES: ${CRAWLER_MAX_DECOMPRESSED_BYTES:-4000000}
       CRAWLER_MAX_NAVIGATION_BYTES: ${CRAWLER_MAX_NAVIGATION_BYTES:-16000000}
       CRAWLER_MAX_HTML_CHARS: ${CRAWLER_MAX_HTML_CHARS:-800000}
+      CRAWLER_BROWSER_MAX_CONTEXTS: ${CRAWLER_BROWSER_MAX_CONTEXTS:-250}
       CRAWLER_BROWSER_LIFETIME_S: ${CRAWLER_BROWSER_LIFETIME_S:-3600}
       CRAWLER_MAX_LIFETIME_TRANSFER_BYTES: ${CRAWLER_MAX_LIFETIME_TRANSFER_BYTES:-64000000}
       CRAWLER_MAX_SCREENSHOT_WIDTH: ${CRAWLER_MAX_SCREENSHOT_WIDTH:-1920}

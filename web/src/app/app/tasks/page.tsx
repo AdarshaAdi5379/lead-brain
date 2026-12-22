@@ -101,6 +101,19 @@ function Detail({ id }: { id: string }) {
             </div>
             {p && (
               <div>
+                {t.spec?.ai?.mode === "optional" && (
+                  <div className="stack">
+                    <small>AI requests · {p.ai_attempts || 0} / 2</small>
+                    {Object.entries(p.ai_steps || {}).map(([key, entry]) => {
+                      const step = entry as Row;
+                      return <small key={key}>{step.mode} · {key} · {step.status} {step.ms != null && step.ms + " ms"}</small>;
+                    })}
+                    {p.highlights?.length > 0 && <strong>AI-selected evidence</strong>}
+                    {p.highlights?.map((item: Row, i: number) =>
+                      <blockquote key={i}>{item.quote}<br/><small>{item.source}</small></blockquote>)}
+                    {p.possible_conflict && <p>Possible contradiction. Check both sources.</p>}
+                  </div>
+                )}
                 <progress
                   value={t.processed_items}
                   max={Math.max(1, t.total_items)}

@@ -28,7 +28,10 @@ class Preferences(Contract):
     seconds: int = Field(default=3600, ge=1, le=3600)
     megabytes: int = Field(default=100, ge=1, le=100)
     history_days: int = Field(default=0, ge=0, le=3650)
-    allow_ai: bool = True  # Permit explicit opt-in, never enable inference automatically.
+    allow_ai: bool = True
+    ai_mode: Literal["disabled", "local", "cloud"] = "disabled"
+    ai_daily: int = Field(default=10, ge=0, le=100)
+    access: Literal["offline", "direct", "providers"] = "providers"
 
 
 def preferences(db, ws):
@@ -36,15 +39,31 @@ def preferences(db, ws):
                                     dict(w=ws)) or {}))
 
 
+def permits(task, prefs):
+    if prefs.access == "offline":
+        return all(source.type == "stored" for source in task.sources)
+    if prefs.access == "direct":
+        return all(source.type in {"url", "rss", "sitemap", "document", "stored"}
+                   for source in task.sources)
+    return True
+
+
 def constrain(task, prefs):
+    if not permits(task, prefs):
+        raise ValueError("Workspace privacy limits sources to stored documents or permitted direct URLs.")
     task = task.model_copy(deep=True)
     for source in task.sources:
         if source.type in ("business", "maps") and source.provider == "auto":
             source.provider = prefs.provider
     if task.type == "lead_finder":
         return task
-    if task.ai.mode != "disabled" and not prefs.allow_ai:
-        raise ValueError("Optional AI is disabled in workspace settings.")
+    if task.ai.mode == "optional":
+        if not prefs.allow_ai or prefs.ai_mode == "disabled" or (
+                prefs.ai_mode == "cloud" and prefs.access != "providers"):
+            raise ValueError("Optional AI is disabled in workspace settings.")
+        if task.ai.destination and task.ai.destination != prefs.ai_mode:
+            raise ValueError("AI destination changed. Review this task again.")
+        task.ai.destination = prefs.ai_mode
     budget = task.execution
     for key, default, ceiling in [
         ("max_pages", compile_manual(task, search_enabled=True).total_items, prefs.pages),

@@ -42,7 +42,7 @@ Use the same validation and submission endpoints with the following manual speci
 | --- | --- | --- |
 | url, document | url | Start with an explicit public HTTP or HTTPS URL. PDFs are opaque bytes. |
 | sitemap, rss | url | Fetch XML, follow sitemap, RSS and Atom links when depth permits. |
-| search | query | Configured SearXNG or DuckDuckGo HTML, optional Exa MCP fallback. |
+| search | query | Configured SearXNG or DuckDuckGo HTML, optional Exa MCP, Brave Search and Tavily. See [search reliability](#search-reliability). |
 | maps | category, location, country, optional provider | Overture or OSM website URLs inside the verified city boundary. |
 
 Seeds have depth zero. Default depth zero retrieves only seeds. Specify exact allowed hostnames to constrain search and map results. Cross-host traversal requires both follow_external_links and a hostname list. HTTP to HTTPS upgrades on the same host are permitted. All document requests go through isolated single-hop HTTP with scope and robots checks. Unavailable rules stop retrieval. Explicit delays above 15 seconds stop that URL. The frontier admits at most three times the page budget, with at most 100 links per document. HTML next links have priority.
@@ -160,7 +160,14 @@ Manual research uses version 1, type research, a short objective, sources, outpu
 
 The report quotes up to four matching passages per document from the bounded parser output. JSON includes the leading passage and the retained witnesses with row, offset, representation and SHA-256. Distinct source URLs count toward the target. Differing numbers in otherwise identical passages trigger conflict review. Matching is lexical and cannot establish truth, source independence or arbitrary semantic contradictions. Retrieved text is untrusted. Only user objectives reach the optional model. The model may choose one of three server-defined query suffixes. It cannot supply claims, URLs, limits or executable instructions.
 
-AI defaults to disabled. Set ai.mode to optional for research with search sources to allow one strategy attempt per task using the configured extraction provider. Local Ollama and managed OpenAI-compatible inference use the existing trusted transport. Managed inference requires the configured origin, workspace approval and available shared quota. A missing provider, denied request, timeout or unrecognized response leaves deterministic planning available.
+### Task privacy and assistance
+
+Admins can use Settings or PATCH `/api/v1/task-settings`. PATCH preserves omitted fields, including privacy and budget limits. The `access` setting governs universal tasks and workflows. Offline accepts stored documents only. Direct also permits public URLs, documents, RSS and sitemaps. Providers additionally permits configured maps, search and approved cloud AI. Direct visits can contact linked sites and resources. A settings change cannot retract a request already sent. This control does not disconnect the host or govern separate chat or legacy tools.
+
+AI defaults to disabled. Select `ai_mode` of `local` or `cloud` with `allow_ai` true, then opt in under Configure manually for each task. For example, use `"ai":{"mode":"optional","destination":"local"}`. Saved workflows can repeat that choice. A change of destination requires fresh review. Local mode uses worker loopback Ollama. For task-only operation use `OLLAMA=1`, `TASK_OLLAMA_MODEL=qwen2.5:0.5b` and leave `OLLAMA_MODEL` empty in private self-host configuration. Start the stack and provision that model with `./leadbrain ollama pull qwen2.5:0.5b` if absent. The default image is pinned. An installation using a custom `TASK_OLLAMA_IMAGE` needs that image available on the host. Cloud requires a managed OpenAI-compatible provider, approved HTTPS origin, separate workspace consent and shared quota. No credentials belong in task definitions.
+
+The worker reserves up to two decisions per task against `ai_daily` (default 10, range 0–100, UTC). Settings shows reservations, including failures. The worker waits up to 12 seconds per decision within the task deadline. Research with search can select one approved follow-up strategy. After validation, review can rank two distinct excerpts from up to six short passages and flag a possible contradiction. The dashboard shows an extractive summary. This does not replace the deterministic report or resolve conflicting facts. CSV extraction can map one missing automatic field to an existing header and reuse that decision for identical headers. It shares header names and the requested field, not CSV rows. Model output cannot add URLs, selectors, records or permissions. Failed validation, unavailable capacity or missing consent leaves deterministic processing available. Topic and excerpt redaction is best effort. Keep confidential data out of external tasks.
+
 
 GET /api/v1/search/content?q=solar&kind=all searches the current workspace. The kind filter accepts document or record as well. Results include job and item IDs or dataset/version references. PostgreSQL keyword search covers document titles, URLs, up to 32,000 characters of newly retrieved HTML or text, and dataset values. Binary files are searchable through their metadata and extracted records. Existing lead search remains available at POST /api/v1/search.
 
@@ -184,7 +191,7 @@ Downgrading removes workflow configuration and history.
   The optional jobs parameter `lead_jobs_only=true` excludes document acquisition
   and clarification jobs from the discovery UI.
 - Settings controls the default maps provider, permission to request optional
-  research AI, document limits and history retention. Credentials and provider
+  task AI, source access, inference and document limits and history retention. Credentials and provider
   endpoints remain server-side. Research requires per-task opt-in and the
   existing provider and consent checks. Settings apply at admission.
 
@@ -213,3 +220,22 @@ measure membership only. Extraction reruns append versions, while research
 reports have separate datasets. Positive history retention trims older links
 only. It preserves jobs, datasets and the last comparison. The dashboard lists
 the latest 100 tasks, workflows, datasets and versions, and ten runs per workflow.
+
+## Search reliability
+
+The authenticated Settings page reads the worker's provider snapshot every 30 seconds. It shows local daily search counts, cache hits, the last observed result and cooldowns. It cannot see account balances or predict future availability. A SearXNG query can reach both Yahoo and Bing. A fallback can disclose the same terms to other enabled providers. Business verification may include business names, locations, streets or telephone numbers. Leave search disabled for sensitive tasks. A direct-only task never adds a search source.
+
+Set these optional values in the private self-host configuration and recreate the worker to apply changes. Keep keys out of source control.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| SEARCH_CACHE_HOURS | 24 | Freshness ceiling for search evidence and qualification page excerpts, 0 to 168 hours. Zero disables persistent reuse. |
+| SEARCH_SEARXNG_DAILY_LIMIT | 500 | Private metasearch queries |
+| SEARCH_DUCKDUCKGO_DAILY_LIMIT | 50 | DuckDuckGo queries |
+| SEARCH_EXA_DAILY_LIMIT | 25 | Exa queries when ENRICHMENT_EXA_MCP is enabled |
+| SEARCH_BRAVE_DAILY_LIMIT | 0 | Requires BRAVE_API_KEY, a positive allowance and BRAVE_STORAGE_ALLOWED=1 after verifying [result storage rights](https://brave.com/search/api/). Task checkpoints can retain URLs even with caching disabled. |
+| SEARCH_TAVILY_DAILY_LIMIT | 0 | Requires TAVILY_API_KEY and a positive allowance. Basic search only, with answer generation off. |
+
+Limits apply across workers sharing the discovery volume and reset at midnight UTC. Failed attempts consume an allowance. Cache hits do not. A zero allowance prevents new queries. Paid providers can incur charges when explicitly configured. Never rely on these counters as billing records. Search history in job diagnostics distinguishes requested and cached lookups. Cache expiry prevents reuse and does not erase old files.
+
+Mixed tasks process direct URLs, documents, RSS and sitemaps, then public map datasets before web search. Feed and sitemap links require sufficient scope depth. Stored document extraction stays separate. Discovery rechecks scope on cached URLs and revalidates documents under the crawl policy. Changing task scope cannot expand an existing task. Provider failures do not prove that a business lacks a website.

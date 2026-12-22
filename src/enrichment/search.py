@@ -65,7 +65,7 @@ def _search_searxng(query: str, config: EnrichmentConfig) -> list[str]:
     base = (config.searxng_url or "").strip().rstrip("/")
     if not base:
         return []
-    params = urllib.parse.urlencode({"q": query, "format": "json"})
+    params = urllib.parse.urlencode({"q": re.sub(r"[!:@<>]", " ", query), "format": "json"})
     url = f"{base}/search?{params}"
     request = urllib.request.Request(
         url,
@@ -75,6 +75,8 @@ def _search_searxng(query: str, config: EnrichmentConfig) -> list[str]:
         payload = json.loads(response.read(1_000_000).decode("utf-8", errors="replace"))
     urls: list[str] = []
     seen: set[str] = set()
+    if payload.get("unresponsive_engines") and not payload.get("results"):
+        raise SearchUnavailable("Search engines returned incomplete results.")
     for item in payload.get("results") or []:
         if not isinstance(item, dict):
             continue
@@ -118,73 +120,60 @@ def _search_ddg_html(query: str, config: EnrichmentConfig) -> list[str]:
         },
     )
 
-    last_error: Optional[BaseException] = None
-    for attempt in range(2):
-        try:
-            with urllib.request.urlopen(request, timeout=config.search_timeout_s) as response:
-                html = response.read(1_000_000).decode("utf-8", errors="replace")
-            return _parse_results(html)[: config.max_search_results]
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
-            last_error = exc
-            if attempt == 0:
-                time.sleep(0.5)
-    if isinstance(last_error, urllib.error.HTTPError):
-        raise RuntimeError(
-            f"Web search failed: HTTP {last_error.code} from {config.search_url}"
-        ) from last_error
-    raise RuntimeError(f"Web search failed: {last_error}") from last_error
+    with urllib.request.urlopen(request, timeout=config.search_timeout_s) as response:
+        html = response.read(1_000_000).decode("utf-8", errors="replace")
+        if getattr(response, "status", 200) == 202 or re.search("challenge-form|anomaly-modal|captcha", html, re.I):
+            raise SearchUnavailable("Search challenge.")
+        return _parse_results(html)[: config.max_search_results]
 
 
 def search_web(query: str, config: EnrichmentConfig) -> list[str]:
-    """Free web search for candidate URLs (SearXNG -> DDG HTML -> ddgs fallback).
-
-    Search output is discovery only: every URL must still pass deterministic
-    verification before it can be stored.
-    """
-    backend = (config.search_backend or "auto").strip().lower()
-    if backend == "searxng":
-        return _search_searxng(query, config)
-    if backend == "ddgs":
-        return _search_ddgs(query, config)
-    if backend == "ddg_html":
-        return _search_ddg_html(query, config)
-
-    # "auto": prefer self-hosted SearXNG when configured, else DDG HTML with
-    # multi-engine ddgs fallback when DDG HTML is blocked/empty.
-    if config.searxng_url:
+    """Apply the same provider reservations to legacy URL-only enrichment."""
+    from src.sources import search_state
+    from src.sources.acquisition import classify_failure
+    if not config.search_enabled:
+        return []
+    backend = config.search_backend
+    routes = []
+    if backend == "searxng" or (backend == "auto" and config.searxng_url):
+        routes.append(("searxng", _search_searxng))
+    if backend not in ("searxng", "ddgs"):
+        routes.append(("duckduckgo", _search_ddg_html))
+    if backend in ("auto", "ddgs") and DDGS is not None:
+        routes.append(("duckduckgo", _search_ddgs))
+    error = None
+    for name, adapter in routes:
         try:
-            results = _search_searxng(query, config)
+            results = search_state.run(name, None, config, lambda: (adapter(query, config), []),
+                                       classify_failure, {})
             if results:
                 return results
-        except Exception:
-            pass
-
-    ddg_error: Optional[BaseException] = None
-    try:
-        results = _search_ddg_html(query, config)
-        if results:
-            return results
-    except Exception as exc:
-        ddg_error = exc
-
-    if DDGS is not None:
-        try:
-            results = _search_ddgs(query, config)
-            if results:
-                return results
-        except Exception:
-            pass
-
-    if ddg_error is not None:
-        raise ddg_error
+        except Exception as exc:
+            error = exc
+    if error:
+        raise error
     return []
 
 
 SearchClient = Callable[[str], list[str]]
 
 
+class Evidence(list):
+    """Usable organic results can coexist with failed SearXNG engines."""
+    def __init__(self, rows, failed):
+        super().__init__(rows)
+        self.failed = failed
+
+
 class SearchUnavailable(Exception):
     """No trustworthy search response. Stop this round without inferring absence."""
+
+    def __init__(self, message, headers=None):
+        super().__init__(message)
+        self.retry_after = 0
+        if headers:
+            from src.net.recovery import parse_retry_after
+            self.retry_after = parse_retry_after(headers.get("Retry-After"), max_seconds=604800) or 0
 
 
 class _NoSearchRedirect(urllib.request.HTTPRedirectHandler):
@@ -231,7 +220,7 @@ def search_evidence(query: str, config: EnrichmentConfig) -> list[tuple[str, str
             payload = json.loads(body)
             if not isinstance(payload.get("results"), list) or payload.get("error") or payload.get("errors"):
                 raise SearchUnavailable("Invalid SearXNG response.")
-            if payload.get("unresponsive_engines"):
+            if payload.get("unresponsive_engines") and not payload["results"]:
                 raise SearchUnavailable("Search engines returned incomplete results.")
             hits = [(r["url"], f"{r.get('title', '')} {r.get('content', '')}") for r in payload["results"]]
         else:
@@ -249,9 +238,11 @@ def search_evidence(query: str, config: EnrichmentConfig) -> list[tuple[str, str
                 raise SearchUnavailable("Search returned no recognizable evidence.")
         if any(not isinstance(url, str) or not url for url, _ in hits):
             raise SearchUnavailable("Search returned malformed results.")
-        return [(url, text[:2400]) for url, text in hits[:30]]
+        failed = [entry[0] for entry in payload.get("unresponsive_engines", [])
+                  if isinstance(entry, list) and entry and entry[0] in ("bing", "yahoo")] if use_json else []
+        return Evidence([(url, text[:2400]) for url, text in hits[:30]], failed)
     except urllib.error.HTTPError as exc:
-        raise SearchUnavailable(f"Search returned HTTP {exc.code}.") from exc
+        raise SearchUnavailable(f"Search returned HTTP {exc.code}.", exc.headers) from exc
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise SearchUnavailable("Independent search unavailable.") from exc
 
@@ -310,7 +301,7 @@ def search_exa(query: str, config: EnrichmentConfig, *, discovery=False) -> list
                 if request_id is None and response.status_code in (200, 202, 204):
                     return
                 if response.status_code != 200:
-                    raise SearchUnavailable(f"Exa MCP returned HTTP {response.status_code}.")
+                    raise SearchUnavailable(f"Exa MCP returned HTTP {response.status_code}.", response.headers)
                 if method == "initialize" and response.headers.get("Mcp-Session-Id"):
                     session.headers["Mcp-Session-Id"] = response.headers["Mcp-Session-Id"]
                 body = bytearray()

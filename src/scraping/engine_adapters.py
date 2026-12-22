@@ -123,6 +123,7 @@ class PlaywrightCrawlerEngine:
         self._context_semaphore = context_semaphore
         self._proxy_url = proxy_url
         self._started = False
+        self.managed_lifecycle = False
         self.unavailable_reason: Optional[str] = None
         self._lock = asyncio.Lock()
 
@@ -140,6 +141,8 @@ class PlaywrightCrawlerEngine:
                 connected = getattr(browser, "is_connected", None)
                 if not self._owned or not callable(connected) or connected():
                     return
+                if self.managed_lifecycle:
+                    raise RuntimeError("Disconnected Chromium requires sandbox preflight")
                 try:
                     await self._fetcher.__aexit__(None, None, None)
                 except Exception:

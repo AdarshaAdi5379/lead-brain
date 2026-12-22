@@ -384,6 +384,7 @@ class PlaywrightFetcher:
         self._playwright = None
         self._browser = None
         self._engine_name: Optional[str] = None
+        self.contexts_created = 0
 
     @asynccontextmanager
     async def _guarded_page(
@@ -416,6 +417,7 @@ class PlaywrightFetcher:
                     except asyncio.CancelledError as exc:
                         creation_cancel = exc
                 context = context_task.result()
+                self.contexts_created += 1
                 if creation_cancel is not None:
                     raise creation_cancel
                 await self._install_route_guard(
@@ -496,6 +498,9 @@ class PlaywrightFetcher:
                 browser = await pw_instance.chromium.launch(
                     headless=self._headless,
                     chromium_sandbox=isolated,
+                    # The isolated Chromium image is version-pinned. Component
+                    # downloads must not compete with the gateway transfer cap.
+                    **({"args": ["--disable-component-update"]} if isolated else {}),
                     **({"channel": "chromium"} if isolated else {}),
                     proxy={"server": resolved_proxy} if resolved_proxy else None,
                 )

@@ -5,7 +5,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY src/__init__.py ./src/__init__.py
 COPY src/net ./src/net
-RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin lead && \
+RUN python -m pip uninstall -y pip && \
+    useradd --uid 10001 --create-home --shell /usr/sbin/nologin lead && \
     mkdir -p /run/egress && touch /run/egress/.keep && \
     chown -R lead:lead /run/egress /app
 USER 10001:10001

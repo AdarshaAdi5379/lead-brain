@@ -15,6 +15,7 @@ app	courlan	1.5.0	Apache-2.0	resolved
 app	cryptography	51.0.1	Apache-2.0 OR BSD-3-Clause	resolved
 app	dateparser	1.5.1	BSD-3-Clause	resolved
 app	ddgs	9.16.1	MIT	declared
+app	duckdb	2.0.1	MIT	declared
 app	et_xmlfile	2.0.0	MIT License	resolved
 app	extruct	0.18.0	BSD License	declared
 app	fastapi	0.165.2	MIT	declared
@@ -38,7 +39,7 @@ app	opentelemetry-api	1.46.1	Apache-2.0	resolved
 app	pgvector	0.5.1	MIT	declared
 app	phonenumbers	9.0.45	Apache-2.0	declared
 app	pillow	13.0.0	MIT-CMU	declared
-app	pip	25.0.1	MIT License	image tool
+app	pip	26.3.1	MIT	image tool
 app	primp	2.0.2	MIT License	resolved
 app	psycopg	3.3.9	LGPL-3.0-only	declared
 app	psycopg-binary	3.3.9	LGPL-3.0-only	resolved
@@ -47,6 +48,7 @@ app	pydantic	2.14.4	MIT	resolved
 app	pydantic_core	2.50.5	MIT	resolved
 app	PyJWT	2.15.1	MIT	declared
 app	pyparsing	3.3.3	MIT	resolved
+app	pypdf	7.3.1	BSD-3-Clause	declared
 app	pyrdfa3	3.6.5	W3C License	resolved
 app	python-dateutil	2.9.0.post0	BSD License | Apache Software License	resolved
 app	python-dotenv	1.2.4	BSD-3-Clause	declared
@@ -76,12 +78,12 @@ app	webencodings	0.6.1	BSD License	resolved
 app	websockets	17.4	BSD-3-Clause	resolved
 crawler-browser	greenlet	3.5.6	MIT AND PSF-2.0	resolved
 crawler-browser	patchright	1.64.4	Apache-2.0	declared
-crawler-browser	pip	25.0.1	MIT License	image tool
+crawler-browser	pip	26.3.1	MIT	image tool
 crawler-browser	playwright	1.65.3	Apache-2.0	declared
 crawler-browser	pyee	14.0.0	MIT License	resolved
 crawler-browser	selectolax	1.0.2	MIT	declared
 crawler-browser	typing_extensions	4.16.0	PSF-2.0	resolved
-crawler-http	pip	25.0.1	MIT License	image tool
+crawler-http	pip	26.3.1	MIT	image tool
 crawler-http	selectolax	1.0.2	MIT	declared
 agent-browser	aiofiles	25.1.0	Apache Software License	resolved
 agent-browser	aiohappyeyeballs	2.7.1	Python Software Foundation License	resolved
@@ -169,7 +171,7 @@ agent-browser	packaging	26.4	Apache-2.0 OR BSD-2-Clause	resolved
 agent-browser	patchright	1.64.4	Apache-2.0	declared
 agent-browser	pfzy	0.3.4	MIT License	resolved
 agent-browser	pillow	13.0.0	MIT-CMU	declared
-agent-browser	pip	25.0.1	MIT License	image tool
+agent-browser	pip	26.3.1	MIT	image tool
 agent-browser	playwright	1.65.3	Apache-2.0	declared
 agent-browser	playwright-stealth	2.0.3	MIT	resolved
 agent-browser	portalocker	2.10.1	BSD License	resolved
@@ -292,7 +294,7 @@ crawl4ai	openai	3.66.0	Apache-2.0	resolved
 crawl4ai	packaging	26.4	Apache-2.0 OR BSD-2-Clause	resolved
 crawl4ai	patchright	1.64.4	Apache-2.0	declared
 crawl4ai	pillow	13.0.0	MIT-CMU	resolved
-crawl4ai	pip	25.0.1	MIT License	image tool
+crawl4ai	pip	26.3.1	MIT	image tool
 crawl4ai	playwright	1.65.3	Apache-2.0	declared
 crawl4ai	playwright-stealth	2.0.3	MIT	resolved
 crawl4ai	propcache	0.5.4	Apache-2.0	resolved

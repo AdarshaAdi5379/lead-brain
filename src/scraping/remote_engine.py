@@ -16,19 +16,34 @@ RPC_SOCKET = "/run/crawler/crawler.sock"
 MAX_RPC_RESPONSE = 8_000_000
 
 
+async def _connect(path: str, timeout_s: float):
+    """Wait out a socket replacement without replaying a submitted operation."""
+    delay = 0.1
+    async with asyncio.timeout(min(8.0, timeout_s)):
+        while True:
+            try:
+                return await asyncio.open_unix_connection(path, limit=MAX_RPC_RESPONSE)
+            except (FileNotFoundError, ConnectionRefusedError):
+                await asyncio.sleep(delay)
+                delay = min(0.5, 2 * delay)
+
+
 async def crawler_rpc(payload: dict[str, Any], *, timeout_s: float = 50.0) -> dict[str, Any]:
     token = os.environ.get("CRAWLER_INTERNAL_TOKEN", "")
     if len(token) < 32:
         raise RuntimeError("CRAWLER_INTERNAL_TOKEN must contain at least 32 characters")
     path = os.environ.get("CRAWLER_RPC_SOCKET", RPC_SOCKET)
-    reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(path, limit=MAX_RPC_RESPONSE), 5)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    reader, writer = await _connect(path, timeout_s)
     try:
         frame = json.dumps({"token": token, **payload}, separators=(",", ":")).encode() + b"\n"
         if len(frame) > 64_000:
             raise ValueError("Crawler request too large")
-        writer.write(frame)
-        await writer.drain()
-        line = await asyncio.wait_for(reader.readline(), timeout_s)
+        async with asyncio.timeout_at(deadline):
+            writer.write(frame)
+            await writer.drain()
+            line = await reader.readline()
         if not line or len(line) >= MAX_RPC_RESPONSE:
             raise RuntimeError("Crawler response missing or oversized")
         result = json.loads(line)

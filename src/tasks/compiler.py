@@ -54,7 +54,7 @@ def compile_manual(task: ManualTask, *, search_enabled: bool) -> CompiledTask:
     binding = REGISTRY[task.type]
     if binding is None:
         raise ValueError("This task type is unavailable.")
-    if task.ai.mode != "disabled" and task.type != "research":
+    if task.ai.mode != "disabled" and task.type not in {"research", "extract"}:
         raise ValueError("AI is unavailable for manual tasks.")
     job_type, adapter = binding
     params = adapter(task, search_enabled=search_enabled)

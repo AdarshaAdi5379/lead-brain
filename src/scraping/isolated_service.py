@@ -8,12 +8,14 @@ import hmac
 import json
 import logging
 import os
+import signal
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
 from src.net.egress_gateway import CONTROL_SOCKET_PATH, query_egress_control
+from src.scraping.browser_lifecycle import BrowserLifecycle, BrowserUnavailable
 from src.scraping.engine_contract import CrawlRequest
 from src.scraping.engine_router import UniversalFetcher
 from src.scraping.remote_engine import crawler_rpc
@@ -122,7 +124,10 @@ async def _dispatch(payload: dict[str, Any], fetcher: UniversalFetcher) -> dict[
         else:
             gateway_ok = await _gateway_ready()
             egress_health = {"ok": gateway_ok, "gateway_available": gateway_ok}
-        return {"ok": not exhausted and engine_ready and gateway_ok and (fetcher.mode == "http" or fetcher.browser.health().available),
+        lifecycle = getattr(fetcher, "lifecycle", None)
+        state = lifecycle.snapshot() if lifecycle else {}
+        return {"browser_lifecycle": state, "transfer_remaining": getattr(budget, "remaining", None),
+                "ok": state.get("ready", True) and not exhausted and engine_ready and gateway_ok and (fetcher.mode == "http" or fetcher.browser.health().available),
                 "browser_contexts": len(owned_browser.contexts) if owned_browser else 0,
                 "egress": egress_health,
                 "adaptive_profiles": ["fast", "balanced", "deep"],
@@ -143,7 +148,8 @@ async def _dispatch(payload: dict[str, Any], fetcher: UniversalFetcher) -> dict[
             return {"failure": "limit_exceeded"}
         rendered = None
         engine = "http"
-        completion = "complete"
+        failure = result.failure.value if result.failure else None
+        completion = "incomplete" if failure else "complete"
         if (not result.failure and result.status == 200 and payload.get("render") is True
                 and "text/html" in result.headers.get("content-type", "").lower()):
             from src.scraping.document_completion import document_completion
@@ -157,16 +163,22 @@ async def _dispatch(payload: dict[str, Any], fetcher: UniversalFetcher) -> dict[
                                            timeout_s=10, max_response_bytes=limit,
                                            max_decompressed_bytes=limit, max_html_chars=min(limit, 400000))
                     page = await fetcher.request(request, allow_fallback=False)
-                    if (page.success and not page.partial and page.final_url == payload["url"]
+                    engine = selected
+                    # Preserve retryable browser failures. An incomplete snapshot is
+                    # never a substitute for the requested JavaScript document.
+                    if getattr(page, "failure", None):
+                        failure = page.failure.value
+                        completion = "incomplete"
+                    elif (page.success and not page.partial and page.final_url == payload["url"]
                             and page.html and len(page.html.encode()) <= min(limit, 400000)):
                         completion = document_completion(page.html)
-                        rendered = base64.b64encode(page.html.encode()).decode("ascii")
-                        engine = selected
+                        if completion == "complete":
+                            rendered = base64.b64encode(page.html.encode()).decode("ascii")
                 finally:
                     document_snapshot.reset(token)
         return {"engine": engine, "completion": completion, "rendered": rendered,
                 "agent": _crawler_user_agent().split("/")[0], "status": result.status, "bytes": result.downloaded_bytes,
-                "failure": result.failure.value if result.failure else None,
+                "failure": failure,
                 "headers": {k: v for k, v in result.headers.items() if k in
                             {"content-type", "location", "etag", "last-modified", "cache-control", "retry-after"}},
                 "data": base64.b64encode(result.body).decode("ascii")}
@@ -262,6 +274,15 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, fe
             writer.write(b'{"error":"unauthorized"}\n')
             await writer.drain()
             return
+        async def admitted(operation):
+            lifecycle = getattr(fetcher, "lifecycle", None)
+            if payload.get("op") == "health" or fetcher.mode == "http":
+                return await operation()
+            if lifecycle is None:
+                raise BrowserUnavailable("Browser did not pass sandbox preflight")
+            async with lifecycle.admission():
+                return await operation()
+
         if payload.get("op") == "agent_task":
             from src.scraping.agent_contract import AgentTask
             from src.scraping.agent_browser import RestrictedBrowserTask, agent_health
@@ -292,10 +313,10 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, fe
                 while not reader.at_eof():
                     await asyncio.sleep(0.05)
                 return b""
-            task = asyncio.create_task(asyncio.wait_for(execute_agent(), 49))
+            task = asyncio.create_task(asyncio.wait_for(admitted(execute_agent), 49))
             watcher = asyncio.create_task(disconnected())
         else:
-            task = asyncio.create_task(asyncio.wait_for(_dispatch(payload, fetcher), 50))
+            task = asyncio.create_task(asyncio.wait_for(admitted(lambda: _dispatch(payload, fetcher)), 50))
             watcher = asyncio.create_task(reader.read(1))
         done, _ = await asyncio.wait({task, watcher}, return_when=asyncio.FIRST_COMPLETED)
         if watcher in done and watcher.result() == b"":
@@ -305,6 +326,14 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, fe
         result = await task
         writer.write(_encode_result(str(payload.get("op")), result))
         await writer.drain()
+    except RuntimeError as exc:
+        if isinstance(exc, BrowserUnavailable):
+            LOG.warning("Crawler admission refused: %s", exc)
+        else:
+            LOG.exception("Crawler operation failed")
+        if not writer.is_closing():
+            writer.write(b'{"error":"unavailable","failure":"unavailable"}\n')
+            await writer.drain()
     except (ValueError, KeyError, TypeError, asyncio.TimeoutError, OSError) as exc:
         LOG.warning("crawler request rejected: %s", type(exc).__name__)
         try:
@@ -343,15 +372,19 @@ async def main() -> None:
     mode = os.environ.get("CRAWLER_SERVICE_ENGINE", "legacy")
     if mode not in {"legacy", "http", "crawl4ai"}:
         raise RuntimeError("Unsupported isolated service engine")
-    fetcher = UniversalFetcher(engine=mode, context_semaphore=asyncio.Semaphore(
-        max(1, int(os.environ.get("CRAWLER_BROWSER_CONCURRENCY", "2")))))
+    concurrency = min(4, max(1, int(os.environ.get("CRAWLER_BROWSER_CONCURRENCY", "2"))))
+    fetcher = UniversalFetcher(engine=mode, context_semaphore=asyncio.Semaphore(concurrency))
+    lifecycle = None
     fetcher.transfer_budget = budget
     if mode == "http":
         fetcher.registry.disabled = fetcher.registry.disabled | {"browser"}
     if mode != "http":
         try:
             await fetcher.__aenter__()
+            await fetcher.browser.start()
             evidence = await verify_sandbox(fetcher.browser._fetcher)
+            lifecycle = fetcher.lifecycle = BrowserLifecycle(fetcher.browser, concurrency)
+            lifecycle.ready.set()
             LOG.info("sandbox preflight verified: %s", evidence)
         except Exception as exc:
             await fetcher.__aexit__(None, None, None)
@@ -371,24 +404,37 @@ async def main() -> None:
             async with server:
                 serve_task = asyncio.create_task(server.serve_forever())
                 exhaust_task = asyncio.create_task(exhausted_event.wait())
-                lifetime_s = float(os.environ.get("CRAWLER_BROWSER_LIFETIME_S", "3600"))
+                stop = asyncio.Event()
+                loop = asyncio.get_running_loop()
+                for sig in (signal.SIGINT, signal.SIGTERM):
+                    loop.add_signal_handler(sig, stop.set)
+                tasks = {serve_task, exhaust_task, asyncio.create_task(stop.wait())}
+                monitor = asyncio.create_task(lifecycle.monitor()) if lifecycle else None
+                if monitor:
+                    tasks.add(monitor)
                 try:
-                    done, pending = await asyncio.wait(
-                        {serve_task, exhaust_task},
-                        timeout=lifetime_s,
-                        return_when=asyncio.FIRST_COMPLETED,
-                    )
-                    if exhaust_task in done:
-                        LOG.info("crawler transfer budget exhausted; container will restart")
-                        await asyncio.sleep(0.25)
-                    elif not done:
-                        LOG.info("crawler lifetime reached; container will restart")
+                    done, _ = await asyncio.wait(
+                        tasks, timeout=float(os.environ.get("CRAWLER_BROWSER_LIFETIME_S", "3600")),
+                        return_when=asyncio.FIRST_COMPLETED)
+                    if monitor in done:
+                        monitor.result()
+                    if serve_task in done:
+                        serve_task.result()
+                    LOG.info("Crawler draining (%s)", "transfer limit" if exhaust_task in done
+                             else "shutdown" if done else "lifetime")
                 finally:
                     server.close()
-                    for t in (serve_task, exhaust_task):
-                        if not t.done():
-                            t.cancel()
-                    await asyncio.gather(serve_task, exhaust_task, return_exceptions=True)
+                    if lifecycle:
+                        lifecycle.stopping = True
+                        lifecycle.ready.set()
+                    for task in tasks:
+                        if task is not monitor:
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                    if lifecycle:
+                        await asyncio.wait_for(lifecycle.idle.wait(), 55)
+                    elif exhausted_event.is_set():
+                        await asyncio.sleep(0.25)
         finally:
             bridge.close()
             await bridge.wait_closed()

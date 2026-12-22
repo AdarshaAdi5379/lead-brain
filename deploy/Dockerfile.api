@@ -13,6 +13,8 @@ WORKDIR /app
 
 ARG REQUIREMENTS=requirements-api.txt
 COPY ${REQUIREMENTS} ./
+COPY deploy/pip-bootstrap.txt /opt/pip-bootstrap.txt
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/pip-bootstrap.txt
 RUN pip install --no-cache-dir -r ${REQUIREMENTS} && pip check
 
 COPY alembic.ini ./

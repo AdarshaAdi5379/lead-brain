@@ -50,7 +50,7 @@ class _UARequiredFixture(BaseHTTPRequestHandler):
                 body = b"<html><title>403</title></html>"
                 self.send_response(403)
             else:
-                body = b"<html><head><title>Excalibur Plumbing</title></head><body><h1>Excalibur Plumbing</h1><p>Call 512-555-0145 or email service@excaliburplumbing.example</p></body></html>"
+                body = b"<html><head><title>Excalibur Plumbing</title></head><body><h1>Excalibur Plumbing</h1><p>Call 512-277-5535 or email service@excaliburplumbing.example</p></body></html>"
                 self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
@@ -281,13 +281,13 @@ class CategoryAndWebsiteRelevanceTests(unittest.TestCase):
             "<html><head><title>Creative Child Care | Preschool & Daycare in Columbus Ohio</title></head>"
             "<body><h1>Creative Child Care</h1>"
             "<p>Quality infant care, toddler programs, and preschool enrollment across Columbus Ohio. "
-            "Call 614-555-0144 or email west@creativechildcareinc.example.org.</p></body></html>"
+            "Call 614-276-2737 or email west@creativechildcareinc.com.</p></body></html>"
         )
         matched, reason = website_matches_business(
             business_name="Butler Plumbing",
             category="plumbing",
             city="Austin",
-            phone="+15125550147",
+            phone="+15122801680",
             final_url="https://www.creativechildcareinc.com/",
             html=childcare_html,
         )
@@ -296,13 +296,13 @@ class CategoryAndWebsiteRelevanceTests(unittest.TestCase):
 
         plumber_html = (
             "<html><head><title>Fluid Meter Service Corporation</title></head>"
-            "<body><h1>Water Meter Testing & Backflow</h1><p>Call +15125550148 in Austin TX.</p></body></html>"
+            "<body><h1>Water Meter Testing & Backflow</h1><p>Call +15122583594 in Austin TX.</p></body></html>"
         )
         matched_ok, _ = website_matches_business(
             business_name="Fluid Meter Service Corporation",
             category="plumbing",
             city="Austin",
-            phone="+15125550148",
+            phone="+15122583594",
             final_url="https://fluidmeter.com/",
             html=plumber_html,
         )
@@ -363,13 +363,13 @@ class CategoryAndWebsiteRelevanceTests(unittest.TestCase):
 
 class ContactExtractionAndSeoCompactionTests(unittest.TestCase):
     def test_decodes_cloudflare_email_and_plumbing_jsonld(self):
-        # XOR-encode "sample@fixturemail.example.org" with key 0x2a
-        email = "sample@fixturemail.example.org"
+        # XOR-encode "lanierplumbingatx@outlook.com" with key 0x2a
+        email = "lanierplumbingatx@outlook.com"
         key = 0x2A
         encoded = f"{key:02x}" + "".join(f"{ord(ch) ^ key:02x}" for ch in email)
         html = (
             '<html><head><script type="application/ld+json">'
-            '{"@context":"https://schema.org","@type":"Plumber","name":"Lanier Plumbing","telephone":"+1-512-555-0149"}'
+            '{"@context":"https://schema.org","@type":"Plumber","name":"Lanier Plumbing","telephone":"+1-512-331-3884"}'
             "</script></head><body>"
             f'<a href="/cdn-cgi/l/email-protection#{encoded}"><span class="__cf_email__" data-cfemail="{encoded}">[email&#160;protected]</span></a>'
             '<a href="mailto:service%40excalibur.example">Email</a>'
@@ -380,23 +380,23 @@ class ContactExtractionAndSeoCompactionTests(unittest.TestCase):
         self.assertIn("service@excalibur.example", [c.value for c in emails])
         self.assertEqual(emails[0].source, MAILTO)
         phones = extract_phone_candidates(html)
-        self.assertEqual(phones[0].value, "+1-512-555-0149")
+        self.assertEqual(phones[0].value, "+1-512-331-3884")
         self.assertEqual(phones[0].source, JSON_LD)
 
     def test_rejects_unix_timestamp_and_malformed_parentheses_phones(self):
         html = (
             "<html><body><p>Tracking id 1797250740 and build 1699999999.</p>"
-            "<p>Call (512) 555-0148 for service.</p></body></html>"
+            "<p>Call (512) 258-3594 for service.</p></body></html>"
         )
         phones = [c.value for c in extract_phone_candidates(html)]
         self.assertNotIn("1797250740", phones)
         self.assertNotIn("1699999999", phones)
-        self.assertIn("(512) 555-0148", phones)
-        self.assertNotIn("512) 555-0148", phones)
+        self.assertIn("(512) 258-3594", phones)
+        self.assertNotIn("512) 258-3594", phones)
 
         # Bare timestamp cannot overwrite verified Overture phone
-        winner, source, _ = pick_across_sources((None, None, None), ("+15125550150", OVERTURE, None))
-        self.assertEqual((winner, source), ("+15125550150", OVERTURE))
+        winner, source, _ = pick_across_sources((None, None, None), ("+15129976000", OVERTURE, None))
+        self.assertEqual((winner, source), ("+15129976000", OVERTURE))
 
     def test_compact_html_preserves_body_for_large_cms_pages(self):
         giant_style = "<style>" + ("body { color: #000; } " * 10_000) + "</style>"
@@ -423,7 +423,7 @@ class EvidenceBackedScoringAndWorkerTests(unittest.IsolatedAsyncioTestCase):
                 website_url="https://www.ars.com/",
                 fetch_ok=False,
                 last_error="Website access restricted (HTTP 403)",
-                extracted={"phone": "+12545550151", "email": "social@fixture.example.org"},
+                extracted={"phone": "+12544342444", "email": "social@ars.com"},
             )
         )
         from dataclasses import replace
@@ -437,7 +437,7 @@ class EvidenceBackedScoringAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             website_url=None,
             fetch_ok=False,
             last_error="No website URL provided",
-            extracted={"phone": "+15125550152"},
+            extracted={"phone": "+15128424544"},
         )
         no_website = score_site_lead(unlisted)
         supported = score_site_lead(replace(unlisted, extracted={
@@ -453,8 +453,8 @@ class EvidenceBackedScoringAndWorkerTests(unittest.IsolatedAsyncioTestCase):
                 source="overture",
                 website_url="https://www.excaliburplumbing.com/",
                 fetch_ok=True,
-                extracted={"phone": "+15125550145", "email": "service@excaliburplumbing.example.org", "platform": "custom"},
-                crawl={"ok": True, "merged_text": "plumbing repair " * 120, "contact_clues": ["service@excaliburplumbing.example.org"],
+                extracted={"phone": "+15122775535", "email": "service@excaliburplumbing.com", "platform": "custom"},
+                crawl={"ok": True, "merged_text": "plumbing repair " * 120, "contact_clues": ["service@excaliburplumbing.com"],
                        "pages": [{"label": "HOME", "text": "plumbing repair " * 200}, {"label": "CONTACT", "text": "contact"}]},
                 seo_audit={"site_score": 65, "html_pages": 2, "pages_with_title": 2, "pages_with_json_ld": 1,
                            "pages": [{"page_type": "home", "word_count": 400}]},
@@ -473,9 +473,9 @@ class EvidenceBackedScoringAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(_is_terminal_fetch_failure(fetch_404))
         self.assertEqual(_sanitized_audit_failure_reason(fetch_404), "Website not found (HTTP 404)")
 
-        childcare_html = "<html><head><title>Creative Child Care Preschool</title></head><body><p>Infant daycare enrollment in Ohio. Call 614-555-0144.</p></body></html>"
+        childcare_html = "<html><head><title>Creative Child Care Preschool</title></head><body><p>Infant daycare enrollment in Ohio. Call 614-276-2737.</p></body></html>"
         fetch_mismatch = FetchResult("https://creativechildcareinc.example/", "https://creativechildcareinc.example/", True, 200, childcare_html, "Infant daycare enrollment in Ohio", None)
-        seed = SeedRow("Butler Plumbing", "plumbing", "https://creativechildcareinc.example/", "Austin", "TX", phone="+15125550147", source="overture")
+        seed = SeedRow("Butler Plumbing", "plumbing", "https://creativechildcareinc.example/", "Austin", "TX", phone="+15122801680", source="overture")
         notes: list[str] = []
 
         async def _fake_fetch(url):
@@ -525,7 +525,7 @@ class EvidenceBackedScoringAndWorkerTests(unittest.IsolatedAsyncioTestCase):
                 cache=PageCache(Path(tmp)),
                 business_checker=lambda fu, h, t: website_matches_business(
                     business_name="Butler Plumbing", category="plumbing", city="Austin",
-                    phone="+15125550147", final_url=fu, html=h, visible_text=t,
+                    phone="+15122801680", final_url=fu, html=h, visible_text=t,
                 ),
             )
         self.assertFalse(res.home_fetch.success)
@@ -753,14 +753,14 @@ class MultiCountryVolumeDefectTests(unittest.IsolatedAsyncioTestCase):
             "<script type='application/ld+json'>{\"@context\":\"https://schema.org\",\"@type\":\"Plumber\",\"name\":\"Excalibur Plumbing\"}</script>"
             "</head><body><h1>Excalibur Plumbing</h1>"
             + ("<p>Licensed Austin residential and commercial plumbing repair services.</p>" * 25)
-            + "<p>Call (512) 555-0153 or email service@excalibur.example</p></body></html>"
+            + "<p>Call (512) 487-1388 or email service@excalibur.example</p></body></html>"
         )
         seo = audit_site([PageRecord("https://excalibur.example/", "HOME", "Excalibur", "text " * 100, clean_html)], "https://excalibur.example/", probe=None)
         self.assertFalse(seo.well_known_probed)
         signals = ScoringInputs(
             extracted={
                 "business_name": "Excalibur Plumbing",
-                "phone": "(512) 555-0153",
+                "phone": "(512) 487-1388",
                 "email": "service@excalibur.example",
                 "platform": "unknown",
                 "complexity": "unknown",
@@ -776,7 +776,7 @@ class MultiCountryVolumeDefectTests(unittest.IsolatedAsyncioTestCase):
             crawl={
                 "ok": True,
                 "merged_text": "plumbing " * 250,
-                "contact_clues": ["service@excalibur.example", "(512) 555-0153"],
+                "contact_clues": ["service@excalibur.example", "(512) 487-1388"],
                 "pages": [{"url": "https://excalibur.example/", "label": "HOME", "text": "plumbing " * 250}],
             },
             seo_audit=seo.to_dict(),

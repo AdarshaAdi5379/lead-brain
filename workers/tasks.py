@@ -231,6 +231,11 @@ async def reindex_workspace_job(
 
 async def startup(ctx: dict[str, Any]) -> None:
     """ARQ worker startup hook constructing runtime, repositories, and Redis."""
+    from src import settings as app_settings
+    from src.enrichment.config import from_settings
+    from src.sources.acquisition import providers_for
+    from src.sources.search_state import publish_config
+    publish_config(providers_for(from_settings(app_settings)))
     configure_structured_logging(service="lead-worker")
     init_sentry(service_name="lead-worker")
     settings = ctx.get("worker_settings") or AppWorkerSettings.from_env()

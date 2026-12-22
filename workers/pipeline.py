@@ -1256,6 +1256,15 @@ async def execute_discover_and_crawl(
     is_final_attempt: bool = True,
 ) -> dict[str, Any]:
     """Discover local business seeds and run the bounded crawl pipeline."""
+    if runtime.repositories.backend == "postgres":
+        from src.tasks.workflows import preferences
+        with runtime.repositories.engine.connect() as db:
+            blocked = preferences(db, workspace_id).access != "providers"
+        if blocked:
+            await runtime.publisher.emit(workspace_id, job_id, stage="failed", status="failed",
+                                         error="Discovery disabled by workspace privacy settings.",
+                                         message="Discovery disabled by workspace privacy settings.")
+            return {"status": "failed"}
     category = str(params.get("category") or "").strip()
     location = str(params.get("location") or "").strip()
     country = str(params.get("country") or "").strip()

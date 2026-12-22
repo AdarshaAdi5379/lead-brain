@@ -4,6 +4,8 @@ Find prospective clients, audit their websites and search or export the results 
 
 Start with Linux x86-64, Bash and Docker Compose. For light, plan for two CPU cores, 4 GB available to Docker and 10 GB free disk. These are planning estimates. Building the frontend can take more memory. Full and optional engines need additional space. Linux was tested on a 16 GB laptop. Other platforms remain unverified.
 
+See [RELEASE_NOTES.md](RELEASE_NOTES.md) for v1.1.0 highlights, dependency updates and known limitations, and [STAGE4_RELEASE_GATE.md](STAGE4_RELEASE_GATE.md) for release verification evidence.
+
 The separate [managed SaaS configuration](docs/MANAGED.md) uses test payments and requires a managed identity provider. See [Phase 12 results](PHASE12_MANAGED_SAAS.md) for the production decision. The self-hosted commands below require neither service.
 
 ## Run the dashboard on your computer

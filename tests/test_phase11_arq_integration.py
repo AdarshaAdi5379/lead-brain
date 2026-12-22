@@ -283,6 +283,20 @@ class Phase11RealArqIntegrationTest(unittest.TestCase):
         self.assertEqual(row.email, "hello@fixture.test")
         self.assertEqual(self.execution.summary(self.ws, second)["consumed"], 1)
 
+    def _age_recovery_events(self, job_id):
+        # Production ignores jobs with progress in the last two minutes even
+        # when their lease expired. Exercise both sides of that safety window.
+        def eligible():
+            return job_id in {row[1] for row in self.execution.recoverable_jobs()}
+
+        self.assertFalse(eligible())
+        with self.bundle.engine.begin() as conn:
+            changed = conn.execute(text(
+                "UPDATE job_events SET created_at = created_at - interval '3 minutes' WHERE job_id = :job"
+            ), {"job": job_id})
+            self.assertGreater(changed.rowcount, 0)
+        self.assertTrue(eligible())
+
     def test_sigkill_after_publication_recovers_expired_lease(self) -> None:
         worker = self._start_worker(fetch_delay=1.5)
         jid = self._create_job(["https://phase11-crash-a.example.com", "https://phase11-crash-b.example.com"])
@@ -304,6 +318,7 @@ class Phase11RealArqIntegrationTest(unittest.TestCase):
             conn.execute(text("UPDATE job_seeds SET lease_expires_at = now() - interval '1 second' "
                               "WHERE job_id = :job AND status = 'running'"), {"job": jid})
             conn.execute(text("UPDATE jobs SET created_at = now() - interval '10 minutes' WHERE id = :job"), {"job": jid})
+        self._age_recovery_events(jid)
         self._start_worker()
         self._start_worker()
         self._assert_settled(jid, consumed=2, leads=2)
@@ -324,6 +339,7 @@ class Phase11RealArqIntegrationTest(unittest.TestCase):
             conn.execute(text("UPDATE jobs SET created_at = now() - interval '10 minutes', "
                               "discovery_lease_expires_at = now() - interval '1 second' WHERE id = :job"),
                          {"job": jid})
+        self._age_recovery_events(jid)
         self._start_worker()
         self._start_worker()
         self._assert_settled(jid, consumed=2, leads=2)

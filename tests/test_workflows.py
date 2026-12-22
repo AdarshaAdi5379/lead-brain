@@ -91,6 +91,15 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(1,job["total_items"])
         self.assertEqual(422,self.client.post(ROOT,json=dict(name="Geo",spec=tasks.SPEC,minutes=60)).status_code)
 
+    def test_partial_update_keeps_workspace_restrictions(self):
+        initial = dict(access="offline", ai_daily=0, allow_ai=False, pages=2)
+        self.assertEqual(self.client.patch(SETTINGS, json=initial).status_code, 200)
+        response = self.client.patch(SETTINGS, json=dict(history_days=7))
+        self.assertEqual(response.status_code, 200)
+        for key, value in initial.items():
+            self.assertEqual(response.json()["data"][key], value)
+        self.assertEqual(self.client.post(ROOT, json=dict(name="Blocked", spec=SPEC)).status_code, 422)
+
     def test_reservation_failure_rolls_back_job(self):
         fid = self.create()
         from workers.credits import InsufficientCreditsError

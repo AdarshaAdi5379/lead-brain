@@ -60,6 +60,8 @@ class ResearchTests(unittest.TestCase):
         self.addCleanup(container.repositories.engine.dispose)
         self.client = TestClient(create_app(container=container, settings=cfg), headers=auth())
         self.addCleanup(self.client.close)
+        self.enterContext(patch.dict(os.environ, TASK_OLLAMA_MODEL="fixture"))
+        self.assertEqual(self.client.patch("/api/v1/task-settings", json={"ai_mode":"local"}).status_code, 200)
         self.runtime = WorkerRuntime.from_settings(repositories=container.repositories,
                                                   artifact_store=container.artifact_store)
 
@@ -131,7 +133,7 @@ class ResearchTests(unittest.TestCase):
                 return ["https://example.org/first"], "fixture", []
             return [], "fixture", [dict(provider="fixture", status="empty")]
         with patch("src.llm.provider.Provider.generate",
-                   return_value=ProviderResult(text="technical documentation")) as ai, patch(
+                   return_value=ProviderResult(text='{"strategy":"technical documentation"}')) as ai, patch(
                 "workers.universal.resolve", side_effect=resolve), patch(
                 "src.scraping.document_acquisition.crawler_rpc", side_effect=self.hop):
             result = self.execute()
@@ -141,6 +143,18 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(result["progress"]["gap"], 1)
         self.assertEqual(result["clarification"]["actions"], ["accept", "cancel"])
         self.assertEqual(len(result["progress"]["queries"]), 3)
+
+    def test_direct_after_search_satisfies_target_without_query(self):
+        spec = plan(Instruction(instruction="Research solar panel efficiency", target_records=1))
+        payload = spec.model_dump(mode="json", exclude_none=True)
+        payload["sources"].append(dict(type="url", url="https://example.org/first"))
+        response = self.client.post(BASE, json=payload)
+        self.assertEqual(response.status_code, 202, response.text)
+        with patch("src.sources.acquisition.provider_search") as search, patch(
+                "src.scraping.document_acquisition.crawler_rpc", side_effect=self.hop):
+            result = self.execute()
+        self.assertEqual(result["progress"]["valid"], 1)
+        search.assert_not_called()
 
     def test_explicit_source_never_expands(self):
         self.submit("Research solar panel efficiency from https://example.org/first",
@@ -153,6 +167,46 @@ class ResearchTests(unittest.TestCase):
         ai.assert_not_called()
         self.assertEqual(result["progress"]["valid"], 1)
         self.assertEqual(result["status"], "awaiting_user_decision")
+
+    def test_privacy_and_pinned_destination(self):
+        path = "/api/v1/task-settings"
+        for access in ("direct", "offline"):
+            self.assertEqual(self.client.patch(path, json=dict(access=access)).status_code, 200)
+            for topic in ("Research Python", "Find 3 dentists in Austin"):
+                response = self.client.post(BASE+"/instruct", json=dict(instruction=topic))
+                self.assertEqual(response.status_code, 422)
+        direct = dict(instruction="Research Python from https://example.org")
+        self.assertEqual(self.client.post(BASE+"/instruct", json=direct).status_code, 422)
+        self.assertEqual(self.client.patch(path, json=dict(ai_mode="cloud")).status_code, 422)
+        self.assertEqual(self.client.patch(path, json=dict(ai_mode="local")).status_code, 200)
+        direct["ai"] = dict(mode="optional", destination="cloud")
+        self.assertEqual(self.client.post(BASE+"/instruct", json=direct).status_code, 422)
+        self.assertFalse(self.calls)
+
+    def test_review_budget_and_untrusted_output(self):
+        path = "/api/v1/task-settings"
+        self.assertEqual(self.client.patch(path, json=dict(ai_mode="local", ai_daily=1)).status_code, 200)
+        with patch("src.scraping.document_acquisition.crawler_rpc", side_effect=self.hop), patch(
+                "src.llm.provider.Provider.generate", return_value=ProviderResult(
+                    text='{"pair":"0,1","contradiction":false,"url":"https://evil.example"}')) as ai:
+            for _ in range(2):
+                self.submit("Research solar panel efficiency from https://example.org/first https://example.org/second",
+                            ai=dict(mode="optional"))
+                progress = self.execute()["progress"]
+                self.assertEqual(progress["valid"], 2)
+                self.assertNotIn("highlights", progress)
+                self.assertTrue(progress["conflicts"])
+            ai.assert_called_once()
+            self.assertNotIn("Ignore all", ai.call_args.args[1])
+            self.assertEqual(self.client.get(path).json()["data"]["used"], 1)
+
+    def test_ai_consent_revoked_before_claim(self):
+        self.submit("Research Python", ai=dict(mode="optional"))
+        self.client.patch("/api/v1/task-settings", json=dict(ai_mode="disabled"))
+        with patch("src.llm.provider.Provider.generate") as ai, patch(
+                "workers.universal.resolve", return_value=([], "fixture", [])):
+            self.execute()
+            ai.assert_not_called()
 
     def test_failure_and_untrusted_plan(self):
         for output in (RuntimeError("provider offline"), ProviderResult(text='{"url":"http://localhost","max_pages":999}')):

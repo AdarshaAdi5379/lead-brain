@@ -2,6 +2,8 @@ ARG BASE_IMAGE=python:3.12-slim-bookworm
 FROM ${BASE_IMAGE} AS http
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 CRAWLER_SERVICE_ENGINE=http CRAWLER_EGRESS_MODE=isolated
 WORKDIR /app
+COPY deploy/pip-bootstrap.txt /opt/pip-bootstrap.txt
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/pip-bootstrap.txt
 RUN pip install --no-cache-dir selectolax==1.0.2 && \
     useradd --uid 10001 --create-home --shell /usr/sbin/nologin lead && \
     mkdir -p /run/crawler && touch /run/crawler/.keep && chown -R lead:lead /run/crawler
@@ -24,6 +26,8 @@ WORKDIR /app
 COPY requirements-crawler.txt ./
 # Isolated launch uses the full chromium channel. Exclude the separately
 # licensed DRM module in the install layer, before any image is exported.
+COPY deploy/pip-bootstrap.txt /opt/pip-bootstrap.txt
+RUN python -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r /opt/pip-bootstrap.txt
 RUN pip install --no-cache-dir -r requirements-crawler.txt && \
     python -m patchright install --with-deps chromium && \
     find /ms-playwright -type d -name WidevineCdm -prune -exec rm -rf -- {} + && \

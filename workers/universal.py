@@ -17,7 +17,8 @@ from src.sources.acquisition import resolve
 from src.storage.acquisition import Acquisition, LostLease, checkpoint, publish_exports, release
 from src.tasks.compiler import compile_manual
 from src.tasks.contracts import ManualTask, SearchSource
-from src.tasks import research
+from src.tasks import research, assistance
+from src.tasks.workflows import permits, preferences
 
 
 async def execute_acquire_documents(runtime, *, workspace_id, job_id, params):
@@ -40,6 +41,12 @@ async def acquire(runtime, store, ws, job):
         comparing = researching and research.repository_comparison(spec.objective)
         extracting = researching or spec.type == "extract"
         stored = spec.sources[0].type == "stored"
+        # Resume older checkpoints in their original order.
+        if not state.get("index") and not state.get("source_tries"):
+            state["priority_sources"] = True
+        sources = list(enumerate(spec.sources))
+        if state.get("priority_sources"):
+            sources.sort(key=lambda pair: {"maps": 1, "search": 2}.get(pair[1].type, 0))
         origin = spec.sources[0].job_id if stored else job
         if researching:
             state.setdefault("gap", spec.completion.target_records)
@@ -49,29 +56,27 @@ async def acquire(runtime, store, ws, job):
         state.setdefault("pages", row.total_items)
         advise = (researching and spec.ai.mode == "optional" and not state.get("ai_attempts")
                   and any(s.type == "search" for s in spec.sources))
-        if advise:
-            state["ai_attempts"] = 1
         state.setdefault("remaining", budget.max_download_bytes or 32_000_000)
         state.setdefault("deadline", row.started_at.timestamp() + (budget.max_duration_seconds or 600))
         checked, failed = row.processed_items, row.failed_items
         state["batch"] = state.get("batch", 0) + 1
         batch = state["batch"]
     if advise and state["deadline"] - time.time() > 1:
-        try:
-            choice = await asyncio.wait_for(asyncio.to_thread(
-                research.strategy, spec.objective, state["deadline"]-time.time()),
-                min(11, state["deadline"]-time.time()))
-        except Exception:
-            choice = None
+        choice = await assistance.strategy(store, spec)
         with store.transaction() as (db, row, state):
             state["strategy"] = choice
             checkpoint(db, row, state, "planning")
     session = None if stored else DocumentSession(store, spec.scope)
+    if session:
+        session.blocked.update(state.get("blocked_origins", {}))
     start = time.monotonic()
     reason = "batch"
     delay = 2
     for _ in range(min(budget.batch_size or 10, 20)):
         with store.transaction() as (db, row, state):
+            if not permits(spec, preferences(db, ws)):
+                reason = "privacy"
+                break
             doc = datasets.pending(db, store.ids, origin) if extracting else None
             index = state.get("index", 0)
             cooldowns = dict(state.get("cooldowns", {}))
@@ -105,8 +110,12 @@ async def acquire(runtime, store, ws, job):
             try:
                 body = await asyncio.wait_for(
                     asyncio.to_thread(datasets.original, runtime.artifact_store, ws, selected), min(left, 30))
+                schema = spec.extraction
+                if (spec.type == "extract" and spec.ai.mode == "optional"
+                        and doc["media_type"] == "text/csv"):
+                    schema = await assistance.infer_column(store, spec, body)
                 records = await asyncio.to_thread(
-                    parse_document, spec.extraction, doc, body, state["deadline"] - time.time())
+                    parse_document, schema, doc, body, state["deadline"] - time.time())
             except OSError:
                 if state["parse_tries"] < 3:
                     delay = 5 * state["parse_tries"]
@@ -142,11 +151,13 @@ async def acquire(runtime, store, ws, job):
         if stored:
             reason = "frontier_exhausted"
             break
-        source = spec.sources[index] if index < len(spec.sources) else None
+        source_index, source = sources[index] if index < len(sources) else (index, None)
         item = None
-        if source is None:
+        if source is None or source.type in {"maps", "search"}:
             item = store.next_item()
-            if not item and (researching or extracting):
+            if item:
+                source = None
+            elif source is None and (researching or extracting):
                 query = research.followup(spec, state)
                 if query:
                     source = SearchSource(type="search", query=query)
@@ -157,11 +168,13 @@ async def acquire(runtime, store, ws, job):
             with store.transaction() as (_, row, state):
                 store.lease(state, "discovery", index)
                 state["source_tries"] = state.get("source_tries", 0) + 1
+            if source.type == "search":
+                source = source.model_copy(update={"query": assistance.minimize(source.query)})
             try:
                 urls, provider, attempts = await asyncio.wait_for(
                     asyncio.to_thread(resolve, source, spec.scope, config, cooldowns,
                                       max(10, state["pages"]) if researching and source.type == "search"
-                                      else state["pages"]),
+                                      else state["pages"], ws, state.get("discovered", [])),
                     timeout=min(left, 75))
             except TimeoutError:
                 urls, provider, attempts = [], source.type, [{"provider": source.type, "status": "timeout"}]
@@ -171,12 +184,15 @@ async def acquire(runtime, store, ws, job):
                 state["sources"] = (state.get("sources", []) + attempts)[-120:]
                 unavailable = attempts and not urls and all(
                     a["status"] not in ("empty", "out_of_scope", "success") for a in attempts)
-                if unavailable:
+                if unavailable and index + 1 < len(sources):
+                    state.update(index=index+1, source_tries=0)
+                    unavailable = False
+                elif unavailable:
                     due = min((cooldowns[a["provider"]] for a in attempts
                                if a["provider"] in cooldowns), default=time.time()+60)
                     delay = max(2, math.ceil(due-time.time()))
                     if (state["source_tries"] >= 3 or time.time()+delay >= state["deadline"]
-                            or any(a["status"] in ("disabled", "access_denied", "challenge") for a in attempts)):
+                            or any(a["status"] in ("disabled", "access_denied", "challenge", "budget_exhausted") for a in attempts)):
                         reason = "provider_unavailable"
                     else:
                         reason = "cooldown"
@@ -188,10 +204,10 @@ async def acquire(runtime, store, ws, job):
                             ranked = [u for u in ranked if research.repository_url(u) or
                                       u.startswith("https://github.com/topics/")]
                             ranked = ranked[:1] if ranked and "/topics/" in ranked[0] else ranked
-                        urls = ranked[:max(1, min(6, (state["pages"]-checked)//2))]
+                        urls = ranked[:max(1, state["pages"]-checked)]
                         state["discovered"] = (state.get("discovered", []) + urls)[-300:]
                         state.setdefault("queries", []).append(source.query)
-                    store.enqueue(db, state, urls, 0, dict(type=source.type, index=index, provider=provider))
+                    store.enqueue(db, state, urls, 0, dict(type=source.type, index=source_index, provider=provider))
                     state.update(index=index+1, source_tries=0)
                 checkpoint(db, row, state, "source")
             if unavailable:
@@ -209,8 +225,11 @@ async def acquire(runtime, store, ws, job):
         retry_after = math.ceil(doc.pop("retry_after", None) or 0)
         transient = doc["status"] in {"unavailable", "timeout", "transient", "robots_unavailable", "rate_limited"} or (
             doc["http_status"] in {408, 500, 502, 503, 504})
-        # For discovery jobs, move to other candidates when robots is unavailable.
-        if doc["status"] == "robots_unavailable" and any(s.type == "search" for s in spec.sources):
+        # Keep rate-limited origins blocked across batches while trying alternatives.
+        if doc["status"] == "rate_limited" and any(s.type == "search" for s in spec.sources):
+            with store.transaction() as (_, row, state):
+                state["blocked_origins"] = {k: v for k, v in session.blocked.items() if v == "rate_limited"}
+        if doc["status"] in {"robots_unavailable", "rate_limited"} and any(s.type == "search" for s in spec.sources):
             transient = False
         if transient and item["attempts"] < 3:
             delay = max(retry_after, 900 if doc["status"] == "rate_limited" else 5 * 2**(item["attempts"]-1))
@@ -232,6 +251,9 @@ async def acquire(runtime, store, ws, job):
         checked, failed = store.publish(item, doc, links)
 
     continuing = reason in ("batch", "cooldown")
+    if (not continuing and researching and spec.ai.mode == "optional"
+            and state.get("valid", 0) >= 2 and reason != "privacy"):
+        await assistance.review(store, spec)
     with store.transaction() as (db, row, state):
         state["reason"] = reason
         if continuing:

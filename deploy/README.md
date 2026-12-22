@@ -10,11 +10,11 @@
 
 | Component | Recommended Host | Artifact / Entrypoint | Notes |
 | :--- | :--- | :--- | :--- |
-| **Web Frontend (`web/`)** | Vercel or Cloudflare Workers/Pages | [web/vercel.json](../web/vercel.json) / [Dockerfile.web](../deploy/Dockerfile.web) | CDN edge SSR, BFF cookie proxy, Clerk session middleware |
+| **Web Frontend (`web/`)** | Vercel or Cloudflare Workers/Pages | [web/vercel.json](../web/vercel.json) / [Dockerfile.web](Dockerfile.web) | CDN edge SSR, BFF cookie proxy, Clerk session middleware |
 | **PostgreSQL + `pgvector`** | Neon or Supabase (PostgreSQL 16+) | `alembic upgrade head` | Composite tenant keys, HNSW `VECTOR(384)`, GIN `tsvector` |
 | **Redis** | Upstash or self-hosted Redis | `REDIS_URL=rediss://...` | ARQ queue + live job SSE Pub/Sub fanout |
-| **FastAPI Backend (`api/`)** | Fly.io / Railway / Hetzner Docker | [Dockerfile.api](../deploy/Dockerfile.api) / [fly.api.toml](../deploy/fly.api.toml) | Lightweight stateless container (no Chromium) |
-| **ARQ Crawl Workers (`workers/`)** | Fly.io / Railway / Hetzner Docker | [Dockerfile.worker](../deploy/Dockerfile.worker) / [fly.worker.toml](../deploy/fly.worker.toml) | Fixed-RAM container (`>= 2 GB`, bounded browser concurrency) |
+| **FastAPI Backend (`api/`)** | Fly.io / Railway / Hetzner Docker | [Dockerfile.api](Dockerfile.api) / [fly.api.toml](fly.api.toml) | Lightweight stateless container (no Chromium) |
+| **ARQ Crawl Workers (`workers/`)** | Fly.io / Railway / Hetzner Docker | [Dockerfile.worker](Dockerfile.worker) / [fly.worker.toml](fly.worker.toml) | Fixed-RAM container (`>= 2 GB`, bounded browser concurrency) |
 | **Object Storage** | Cloudflare R2 (zero egress) | `ARTIFACT_STORE_BACKEND=r2` | SigV4 presigned GET URLs (`900s` TTL) |
 | **Observability** | Sentry + structured JSON stdout | `SENTRY_DSN`, `NEXT_PUBLIC_SENTRY_DSN` | Secret-scrubbed error capture + `workspace_id` / `job_id` / `token_cost_usd` logs |
 
@@ -43,4 +43,4 @@ Before setting `ENVIRONMENT=production`:
 
 ## 4. Packaging Desktop (Tauri v2) & Mobile (Capacitor)
 
-See [deploy/PACKAGING.md](../deploy/PACKAGING.md).
+See [deploy/PACKAGING.md](PACKAGING.md).

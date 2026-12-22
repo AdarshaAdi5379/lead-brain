@@ -455,7 +455,13 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
             resp.read.return_value = b"Just a moment... Verify you are human" * 10
             self.assertEqual(read_public_page_jina("https://yelp.com/biz/blue", cfg), (None, "blocked"))
 
+    async def test_blocked_profile_never_sent_to_reader(self):
+        await self._check_reader_after_profile(blocked=True)
+
     async def test_crawler_and_jina_verify_short_snippets_without_exa(self):
+        await self._check_reader_after_profile(blocked=False)
+
+    async def _check_reader_after_profile(self, blocked):
         params = dict(mode="new_website", location="Austin", category="plumber", limit=4, provider="auto")
         execution = MagicMock()
         def save(ws, job, token, state, report, *, release):
@@ -476,13 +482,15 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
             short_hits[0][0], short_hits[0][0], True, 200,
             f"<html><title>Blue Plumbing</title><body>{TEXT}</body></html>", TEXT, None,
         )
-        blocked_page = FetchResult(short_hits[1][0], short_hits[1][0], False, 403, "", "", "http_403")
+        short_page = FetchResult(short_hits[1][0], short_hits[1][0], True, 200, "<p>Listing</p>", "Listing", None)
+        if blocked:
+            short_page = FetchResult(short_hits[1][0], short_hits[1][0], False, 403, "", "", "http_403")
         jina_md = f"# Blue Plumbing\nLocation: 11 Maple Street, Austin, TX\nPhone: +1 512-555-0123\n" + ("Verified local listing. " * 12)
         with patch("workers.qualification.geocode", return_value=AREA), patch(
             "workers.qualification.from_settings", return_value=EnrichmentConfig(
                 searxng_url="http://searxng:8080", exa_mcp=True, jina_reader=True, cache_ttl_days=1)
         ), patch("workers.qualification.search_evidence", return_value=short_hits), patch(
-            "workers.qualification.search_exa"
+            "workers.qualification.search_exa", return_value=[]
         ) as exa_mock, patch(
             "workers.qualification.read_public_page_jina", return_value=(jina_md, "ok")
         ) as jina_mock, patch(
@@ -491,10 +499,13 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
             "workers.qualification.asyncio.sleep", new_callable=AsyncMock
         ):
             client = AsyncMock()
-            client.fetch_fast.side_effect = [crawler_page, blocked_page]
+            client.fetch_fast.side_effect = [crawler_page, short_page]
             fetcher_cm.return_value.__aenter__.return_value = client
             await screen(runtime, execution, "ws", "job_verify", "token")
-        # Qualified purely via SearXNG + Crawler + Jina Reader with ZERO Exa calls!
+        if blocked:
+            jina_mock.assert_not_called()
+            self.assertEqual(params["qualification"]["selected"], 0)
+            return
         exa_mock.assert_not_called()
         jina_mock.assert_called_once()
         self.assertEqual(params["qualification"]["selected"], 1)
@@ -570,17 +581,17 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_fishers_barbershop_regression_alternate_trade_site_and_stale_listing(self):
         fisher = SeedRow(
             "Fisher's Barbershop", "barber", None, "Austin", "TX",
-            address="120 Example Blvd", phone="+15125550146", latitude=1, longitude=1,
+            address="4646 Mueller Blvd", phone="+15124766633", latitude=1, longitude=1,
         )
-        # Case A: Synthetic fixture including alternate trading-name site rtoddfisher.com
-        # sharing exact street address (120 Example Blvd) and exact phone (512.555.0146).
+        # Case A: Real cached evidence including alternate trading-name site rtoddfisher.com
+        # sharing exact street address (4646 Mueller Blvd) and exact phone (512.476.6633).
         hits_with_alt_site = [
             ("https://www.yelp.com/biz/fishers-barbershop-austin",
-             "Fisher's Barbershop - Austin, TX 120 Example Blvd, Ste 1049, Austin, TX 78723 (512) 555-0146 Mon - Closed"),
+             "Fisher's Barbershop - Austin, TX 4646 Mueller Blvd, Ste 1049, Austin, TX 78723 (512) 476-6633 Mon - Closed"),
             ("https://www.findglocal.com/US/Austin/239390296143736/Fisher%27s-Barbershop",
-             "Fisher's Barbershop, 120 Example Blvd, Austin, TX (512) 555-0146"),
+             "Fisher's Barbershop, 4646 Mueller Blvd, Austin, TX (512) 476-6633"),
             ("https://rtoddfisher.com/connect/",
-             "connect – r todd fisher – classic american hair phone/text: 512.555.0146 (512.555.0146) email: sample@example.org. hours: tue-fri 12-7 sat 11-5."),
+             "connect – r todd fisher – classic american hair phone/text: 512.GROOMED (512.476.6633) email: rtoddfisherbarbershop@gmail.com. hours: tue-fri 12-7 sat 11-5."),
         ]
         fetch = AsyncMock()
         match, reason = await qualify(fisher, hits_with_alt_site, fetch)
@@ -591,9 +602,9 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
         # Case B: Stale historical listings only (last dated reviews 2020-2023, no active booking profile).
         stale_hits = [
             ("https://www.mapquest.com/us/texas/fishers-barbershop-361690067",
-             "Fisher's Barbershop, 120 Example Blvd, Austin, TX (512) 555-0146 Review 9/23/2020 and 5/31/2023"),
+             "Fisher's Barbershop, 4646 Mueller Blvd, Austin, TX (512) 476-6633 Review 9/23/2020 and 5/31/2023"),
             ("https://sitecity.org/b/fishers-barbershop-austin",
-             "Fisher's Barbershop - 120 Example Blvd, Austin, TX (512) 555-0146"),
+             "Fisher's Barbershop - 4646 Mueller Blvd, Austin, TX (512) 476-6633"),
         ]
         match2, reason2 = await qualify(fisher, stale_hits, fetch)
         self.assertIsNone(match2)
@@ -604,7 +615,7 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
         active_hits = [
             stale_hits[0],
             ("https://www.fresha.com/lvp/fishers-barbershop-austin",
-             "Fisher's Barbershop, 120 Example Blvd, Austin, TX (512) 555-0146"),
+             "Fisher's Barbershop, 4646 Mueller Blvd, Austin, TX (512) 476-6633"),
         ]
         match3, reason3 = await qualify(fisher, active_hits, fetch)
         self.assertIsNotNone(match3, reason3)
@@ -725,13 +736,13 @@ class QualificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_revalidate_prospect_demotes_stale_and_font_mixed_content_records(self):
         fisher = SeedRow(
             "Fisher's Barbershop", "barber", None, "Austin", "TX",
-            address="120 Example Blvd", phone="+15125550146", latitude=1, longitude=1,
+            address="4646 Mueller Blvd", phone="+15124766633", latitude=1, longitude=1,
         )
         fisher_hits = [
             ("https://www.yelp.com/biz/fishers-barbershop-austin",
-             "Fisher's Barbershop 120 Example Blvd Austin TX (512) 555-0146"),
+             "Fisher's Barbershop 4646 Mueller Blvd Austin TX (512) 476-6633"),
             ("https://rtoddfisher.com/connect/",
-             "connect - r todd fisher phone/text: 512.555.0146"),
+             "connect - r todd fisher phone/text: 512.476.6633"),
         ]
         status, reason, match = await revalidate_prospect(fisher, fisher_hits, AsyncMock())
         self.assertEqual(status, "pending_verification")
